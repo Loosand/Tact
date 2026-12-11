@@ -1,0 +1,767 @@
+#![deny(unsafe_code)]
+//! Pure-CPU `cpui` menu bar popover UI for Tact.
+
+pub mod popover;
+
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use cpui::{
+    App, AppControl, CursorIcon, FileDialog, FileDialogOutcome, IconName, Key, Options, Sizing,
+    Theme, Ui, Waker, Window,
+};
+use cpui_desktop::SingleInstance;
+use tact_audio::{
+    AudioEngine, InstalledPack, import_sound_pack, remove_installed_pack, scan_installed_packs,
+};
+use tact_core::{
+    AppConfig, BuiltinProfile, ConfigStore, EventDispatcher, KeyListener, ListenerEvent,
+    PermissionState, SoundSelection, TrayAnchor, TrayEvent, TrayHost,
+};
+use tact_platform::{
+    PlatformKeyListener, PlatformTrayHost, WorkspaceResetGuard, activate_app,
+    check_input_permission, configure_popover_window, open_accessibility_settings,
+    set_accessory_activation_policy,
+};
+
+use crate::popover::{
+    POPOVER_HEIGHT, POPOVER_WIDTH, PopoverVisibility, clamp_popover_position,
+    initial_anchor_position,
+};
+
+const POPOVER_WINDOW_KEY: &str = "popover";
+const DIALOG_IMPORT_FOLDER: &str = "import_folder";
+const DIALOG_IMPORT_ZIP: &str = "import_zip";
+const CONFIG_DEBOUNCE: Duration = Duration::from_millis(220);
+
+/// Launches the Tact menu bar application using `cpui::run_in_background`.
+///
+/// # Errors
+///
+/// Returns an error string if the `cpui` event loop fails to initialize.
+pub fn run_app(store: ConfigStore, instance: SingleInstance) -> Result<(), String> {
+    let config = store.load().unwrap_or_default();
+    let app = TactApp::new(store, config, instance);
+    cpui::run_in_background(Options::new("Tact"), app).map_err(|e| e.to_string())
+}
+
+struct TactApp {
+    store: ConfigStore,
+    config: AppConfig,
+    dispatcher: Arc<Mutex<EventDispatcher>>,
+    engine: Arc<AudioEngine>,
+    installed_packs: Vec<InstalledPack>,
+    permission: PermissionState,
+    volume_pct: f32,
+    visibility: PopoverVisibility,
+    pending_anchor: Option<TrayAnchor>,
+    needs_window_config: bool,
+    status_notice: Option<(String, bool)>,
+    config_dirty_at: Option<Instant>,
+    instance: SingleInstance,
+    tray: Option<PlatformTrayHost>,
+    tray_rx: Option<Receiver<TrayEvent>>,
+    listener: Option<PlatformKeyListener>,
+    perm_rx: Option<Receiver<PermissionState>>,
+    pump_handle: Option<JoinHandle<()>>,
+    _reset_guard: Option<WorkspaceResetGuard>,
+    initialized: bool,
+    popover_opened: bool,
+    quit_requested: bool,
+    waker: Option<Waker>,
+}
+
+impl TactApp {
+    fn new(store: ConfigStore, config: AppConfig, instance: SingleInstance) -> Self {
+        let sounds_dir = store.sounds_dir();
+        let installed_packs = scan_installed_packs(&sounds_dir);
+        let validated_config = sanitize_selection(config, &installed_packs);
+
+        let dispatcher = Arc::new(Mutex::new(EventDispatcher::new(
+            validated_config.enabled,
+            validated_config.spatial_panning,
+            validated_config.volume,
+            validated_config.acoustic_params,
+        )));
+        let engine = Arc::new(AudioEngine::start(
+            Some(sounds_dir),
+            validated_config.active_sound.clone(),
+            validated_config.acoustic_params,
+        ));
+        let volume_pct = (validated_config.volume * 100.0).round();
+        let permission = check_input_permission();
+
+        Self {
+            store,
+            config: validated_config,
+            dispatcher,
+            engine,
+            installed_packs,
+            permission,
+            volume_pct,
+            visibility: PopoverVisibility::default(),
+            pending_anchor: None,
+            needs_window_config: false,
+            status_notice: None,
+            config_dirty_at: None,
+            instance,
+            tray: None,
+            tray_rx: None,
+            listener: None,
+            perm_rx: None,
+            pump_handle: None,
+            _reset_guard: None,
+            initialized: false,
+            popover_opened: false,
+            quit_requested: false,
+            waker: None,
+        }
+    }
+
+    fn init_runtime(&mut self, waker: Waker) {
+        if self.initialized {
+            return;
+        }
+        self.initialized = true;
+        self.waker = Some(waker.clone());
+        set_accessory_activation_policy();
+        self.instance.wake_with(waker.clone());
+
+        let (tray_tx, tray_rx) = mpsc::channel();
+        let tray_waker = waker.clone();
+        self.tray = PlatformTrayHost::install(tray_tx, move || tray_waker.wake());
+        if let Some(tray) = &mut self.tray {
+            tray.set_active(self.config.enabled);
+        }
+        self.tray_rx = Some(tray_rx);
+
+        let (listener_tx, listener_rx) = mpsc::channel();
+        self._reset_guard = Some(WorkspaceResetGuard::install(listener_tx.clone()));
+        let listener = PlatformKeyListener::start(listener_tx);
+        self.permission = listener.permission_state();
+        self.listener = Some(listener);
+
+        let (perm_tx, perm_rx) = mpsc::channel();
+        self.perm_rx = Some(perm_rx);
+
+        let dispatcher = Arc::clone(&self.dispatcher);
+        let engine = Arc::clone(&self.engine);
+        let ui_waker = waker;
+        self.pump_handle = thread::Builder::new()
+            .name("tact-event-pump".to_string())
+            .spawn(move || {
+                for ev in listener_rx {
+                    match ev {
+                        ListenerEvent::Key(key_ev) => {
+                            let trigger = dispatcher
+                                .lock()
+                                .ok()
+                                .and_then(|mut d| d.handle_event(key_ev, Instant::now()));
+                            if let Some(trigger) = trigger {
+                                engine.play(trigger);
+                            }
+                        }
+                        ListenerEvent::ResetPressed => {
+                            if let Ok(mut d) = dispatcher.lock() {
+                                d.reset_pressed();
+                            }
+                        }
+                        ListenerEvent::PermissionChanged(perm) => {
+                            let _ = perm_tx.send(perm);
+                            ui_waker.wake();
+                        }
+                    }
+                }
+            })
+            .ok();
+    }
+
+    fn sync_audio_and_dispatcher(&self) {
+        if let Ok(mut d) = self.dispatcher.lock() {
+            d.set_enabled(self.config.enabled);
+            d.set_spatial_panning(self.config.spatial_panning);
+            d.set_volume(self.config.volume);
+            d.set_params(self.config.acoustic_params);
+        }
+        self.engine.set_source(
+            self.config.active_sound.clone(),
+            self.config.acoustic_params,
+        );
+    }
+
+    fn save_config_now(&mut self) {
+        self.config_dirty_at = None;
+        let _ = self.store.save(&self.config);
+    }
+
+    fn flush_debounced_config(&mut self) {
+        if let Some(dirty_at) = self.config_dirty_at
+            && dirty_at.elapsed() >= CONFIG_DEBOUNCE
+        {
+            self.save_config_now();
+        }
+    }
+
+    fn set_enabled(&mut self, enabled: bool) {
+        self.config.enabled = enabled;
+        if !enabled {
+            self.engine.suspend_now();
+        }
+        if let Some(tray) = &mut self.tray {
+            tray.set_active(enabled);
+        }
+        self.sync_audio_and_dispatcher();
+        self.save_config_now();
+    }
+
+    fn select_sound(&mut self, selection: SoundSelection) {
+        let params = match &selection {
+            SoundSelection::Builtin(p) => p.default_params(),
+            SoundSelection::CustomPack(_) => self.config.acoustic_params,
+        };
+        self.config.active_sound = selection;
+        self.config.acoustic_params = params;
+        self.sync_audio_and_dispatcher();
+        self.save_config_now();
+    }
+
+    fn audition_sound(&self, selection: SoundSelection) {
+        let params = match &selection {
+            SoundSelection::Builtin(p) => p.default_params(),
+            SoundSelection::CustomPack(_) => self.config.acoustic_params,
+        };
+        self.engine.play_cadence_preview(
+            selection,
+            params,
+            self.config.volume.max(0.25),
+            self.config.spatial_panning,
+        );
+    }
+
+    fn handle_import_path(&mut self, path: &Path) {
+        let sounds_dir = self.store.sounds_dir();
+        match import_sound_pack(path, &sounds_dir) {
+            Ok(id) => {
+                self.installed_packs = scan_installed_packs(&sounds_dir);
+                self.select_sound(SoundSelection::CustomPack(id.clone()));
+                self.status_notice = Some((format!("Imported \"{id}\""), false));
+            }
+            Err(err) => {
+                self.status_notice = Some((err, true));
+            }
+        }
+    }
+
+    fn handle_remove_pack(&mut self, id: &str) {
+        let sounds_dir = self.store.sounds_dir();
+        match remove_installed_pack(id, &sounds_dir) {
+            Ok(()) => {
+                self.installed_packs = scan_installed_packs(&sounds_dir);
+                if self.config.active_sound == SoundSelection::CustomPack(id.to_string()) {
+                    self.select_sound(SoundSelection::Builtin(BuiltinProfile::Thock));
+                }
+                self.status_notice = Some((format!("Removed \"{id}\""), false));
+            }
+            Err(err) => {
+                self.status_notice = Some((err, true));
+            }
+        }
+    }
+
+    fn show_popover_at(&mut self, app: &mut AppControl<'_>, anchor: Option<TrayAnchor>) {
+        set_accessory_activation_policy();
+        self.installed_packs = scan_installed_packs(&self.store.sounds_dir());
+        if let Some(listener) = &mut self.listener {
+            listener.recheck_permission();
+            self.permission = listener.permission_state();
+        }
+        self.pending_anchor = anchor;
+        self.needs_window_config = true;
+
+        let win = Window::named(POPOVER_WINDOW_KEY);
+        if !self.popover_opened {
+            let (x, y) = anchor.map_or((980.0, 28.0), initial_anchor_position);
+            app.open_window(
+                win,
+                Options::new("Tact")
+                    .size(POPOVER_WIDTH, POPOVER_HEIGHT)
+                    .position(x, y)
+                    .decorations(false)
+                    .transparent(true)
+                    .always_on_top(true)
+                    .resizable(false)
+                    .visible(true),
+            );
+            self.popover_opened = true;
+        } else {
+            app.show_window(win);
+            app.focus_window(win);
+        }
+        activate_app();
+    }
+
+    fn hide_popover(&mut self, app: &mut AppControl<'_>) {
+        self.flush_debounced_config();
+        app.hide_window(Window::named(POPOVER_WINDOW_KEY));
+    }
+
+    fn render_header(&mut self, ui: &mut Ui<'_>) {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .children(|ui| {
+                ui.row().gap(8).items_center().children(|ui| {
+                    ui.icon(IconName::Keyboard);
+                    ui.heading("Tact");
+                    let (badge_text, tone_muted, tone_warn) =
+                        if self.permission != PermissionState::Granted {
+                            ("Needs Access", false, true)
+                        } else if self.config.enabled {
+                            ("Active", false, false)
+                        } else {
+                            ("Muted", true, false)
+                        };
+                    let badge = ui.badge(badge_text);
+                    if tone_warn {
+                        badge.warning();
+                    } else if !tone_muted {
+                        badge.success();
+                    }
+                });
+
+                let mut enabled = self.config.enabled;
+                if ui.switch(&mut enabled, "").changed() {
+                    self.set_enabled(enabled);
+                }
+            });
+    }
+
+    fn render_permission_banner(&mut self, ui: &mut Ui<'_>) {
+        if self.permission == PermissionState::Granted {
+            return;
+        }
+        ui.column()
+            .w_fill()
+            .p(10)
+            .gap(8)
+            .bg_muted()
+            .rounded_md()
+            .bordered()
+            .children(|ui| {
+                ui.row().gap(6).items_center().children(|ui| {
+                    ui.icon(IconName::Shield);
+                    ui.text("Input permission required").text_sm();
+                });
+                ui.text("Tact only reads physical keycodes, never typed text or passwords.")
+                    .text_sm()
+                    .muted();
+                ui.row().gap(8).children(|ui| {
+                    if ui.button("Open Settings").primary().small().clicked() {
+                        open_accessibility_settings();
+                    }
+                    if ui
+                        .button("Re-check")
+                        .outline()
+                        .small()
+                        .icon(IconName::Refresh)
+                        .clicked()
+                        && let Some(listener) = &mut self.listener
+                    {
+                        listener.recheck_permission();
+                        self.permission = listener.permission_state();
+                    }
+                });
+            });
+    }
+
+    fn render_volume_section(&mut self, ui: &mut Ui<'_>) {
+        let icon = if !self.config.enabled || self.volume_pct <= 0.5 {
+            IconName::VolumeOff
+        } else if self.volume_pct >= 65.0 {
+            IconName::VolumeHigh
+        } else {
+            IconName::Volume
+        };
+
+        ui.column().w_fill().gap(6).children(|ui| {
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_between()
+                .children(|ui| {
+                    ui.row().gap(6).items_center().children(|ui| {
+                        ui.icon(icon);
+                        ui.text("Volume").text_sm();
+                    });
+                    ui.text(format_args!("{:.0}%", self.volume_pct))
+                        .text_sm()
+                        .muted()
+                        .tabular_nums(true);
+                });
+            if ui
+                .slider(&mut self.volume_pct, 0.0_f32..=100.0)
+                .step(1.0)
+                .changed()
+            {
+                self.config.volume = (self.volume_pct / 100.0).clamp(0.0, 1.0);
+                self.sync_audio_and_dispatcher();
+                self.config_dirty_at = Some(Instant::now());
+            }
+        });
+    }
+
+    fn render_sound_profiles(&mut self, ui: &mut Ui<'_>) {
+        let theme = ui.theme();
+        let mut pending_action: Option<(SoundSelection, RowAction)> = None;
+
+        ui.column().w_fill().gap(6).children(|ui| {
+            ui.text("Sound Profile").text_sm().muted();
+
+            ui.scroll().w_fill().h(178).children(|ui| {
+                ui.column().w_fill().gap(5).children(|ui| {
+                    for profile in BuiltinProfile::ALL {
+                        let sel = SoundSelection::Builtin(profile);
+                        let is_selected = self.config.active_sound == sel;
+                        if let Some(act) = render_profile_row(
+                            ui,
+                            &theme,
+                            profile.display_name(),
+                            profile.subtitle(),
+                            is_selected,
+                            false,
+                        ) {
+                            pending_action = Some((sel, act));
+                        }
+                    }
+
+                    for pack in &self.installed_packs {
+                        let sel = SoundSelection::CustomPack(pack.id.clone());
+                        let is_selected = self.config.active_sound == sel;
+                        let subtitle = pack
+                            .author
+                            .as_deref()
+                            .map_or_else(|| "Mechvibes pack".to_string(), |a| format!("by {a}"));
+                        if let Some(act) =
+                            render_profile_row(ui, &theme, &pack.name, &subtitle, is_selected, true)
+                        {
+                            pending_action = Some((sel, act));
+                        }
+                    }
+                });
+            });
+        });
+
+        if let Some((sel, act)) = pending_action {
+            match act {
+                RowAction::Select => self.select_sound(sel),
+                RowAction::Preview => self.audition_sound(sel),
+                RowAction::Remove => {
+                    if let SoundSelection::CustomPack(id) = sel {
+                        self.handle_remove_pack(&id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn render_spatial_and_import(&mut self, ui: &mut Ui<'_>) {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .children(|ui| {
+                ui.row().gap(6).items_center().children(|ui| {
+                    ui.icon(IconName::Headphones);
+                    ui.text("Spatial Panning").text_sm();
+                });
+                let mut pan = self.config.spatial_panning;
+                if ui.switch(&mut pan, "").changed() {
+                    self.config.spatial_panning = pan;
+                    self.sync_audio_and_dispatcher();
+                    self.save_config_now();
+                }
+            });
+
+        ui.column().w_fill().gap(6).children(|ui| {
+            ui.row().w_fill().gap(8).children(|ui| {
+                if ui
+                    .button("Import Folder")
+                    .outline()
+                    .small()
+                    .w(Sizing::FILL)
+                    .icon(IconName::FolderOpen)
+                    .clicked()
+                {
+                    self.visibility.set_file_dialog_open(true);
+                    ui.show_file_dialog(
+                        DIALOG_IMPORT_FOLDER,
+                        FileDialog::open_folder().title("Select Mechvibes Pack Folder"),
+                    );
+                }
+                if ui
+                    .button("Import .zip")
+                    .outline()
+                    .small()
+                    .w(Sizing::FILL)
+                    .icon(IconName::FileArchive)
+                    .clicked()
+                {
+                    self.visibility.set_file_dialog_open(true);
+                    ui.show_file_dialog(
+                        DIALOG_IMPORT_ZIP,
+                        FileDialog::open_file()
+                            .title("Select Mechvibes .zip Archive")
+                            .filter("Mechvibes Pack", &["zip"]),
+                    );
+                }
+            });
+
+            if let Some((msg, is_err)) = &self.status_notice {
+                let danger = ui.theme().danger;
+                if *is_err {
+                    ui.text(msg).text_sm().text_color(danger);
+                } else {
+                    ui.text(msg).text_sm().muted();
+                }
+            }
+        });
+    }
+
+    fn handle_file_dialogs(&mut self, ui: &mut Ui<'_>) {
+        for key in [DIALOG_IMPORT_FOLDER, DIALOG_IMPORT_ZIP] {
+            if let Some(outcome) = ui.file_dialog_outcome(key) {
+                let chosen = match outcome {
+                    FileDialogOutcome::Chosen(paths) => paths.first().cloned(),
+                    FileDialogOutcome::Cancelled | FileDialogOutcome::Unavailable | _ => None,
+                };
+                self.visibility.set_file_dialog_open(false);
+                if let Some(path) = chosen {
+                    self.handle_import_path(&path);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowAction {
+    Select,
+    Preview,
+    Remove,
+}
+
+fn render_profile_row(
+    ui: &mut Ui<'_>,
+    theme: &Theme,
+    title: &str,
+    subtitle: &str,
+    selected: bool,
+    removable: bool,
+) -> Option<RowAction> {
+    let mut row = ui
+        .row()
+        .w_fill()
+        .px(10)
+        .py(6)
+        .gap(6)
+        .items_center()
+        .justify_between()
+        .rounded_md();
+    if selected {
+        row = row.bg_muted().border(1, theme.accent);
+    } else {
+        row = row.border(1, theme.border).hover(|s| s.bg(theme.muted));
+    }
+
+    let ((preview_clicked, remove_clicked), row_resp) = row.children_with_response(|ui| {
+        ui.column().w(Sizing::FILL).gap(1).children(|ui| {
+            ui.text(title).text_sm();
+            ui.text(subtitle).text_sm().muted();
+        });
+        let mut p_clicked = false;
+        let mut r_clicked = false;
+        ui.row().gap(2).items_center().children(|ui| {
+            if ui
+                .button("Preview")
+                .ghost()
+                .small()
+                .icon(IconName::Play)
+                .icon_only()
+                .clicked()
+            {
+                p_clicked = true;
+            }
+            if removable
+                && ui
+                    .button("Remove")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Trash)
+                    .icon_only()
+                    .clicked()
+            {
+                r_clicked = true;
+            }
+        });
+        (p_clicked, r_clicked)
+    });
+
+    if row_resp.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    if preview_clicked {
+        Some(RowAction::Preview)
+    } else if remove_clicked {
+        Some(RowAction::Remove)
+    } else if row_resp.clicked() {
+        Some(RowAction::Select)
+    } else {
+        None
+    }
+}
+
+impl App for TactApp {
+    fn update(&mut self, app: &mut AppControl<'_>) {
+        self.init_runtime(app.waker());
+        self.flush_debounced_config();
+
+        if self.quit_requested {
+            self.save_config_now();
+            self.engine.suspend_now();
+            app.quit();
+            return;
+        }
+
+        while let Some(perm) = self.perm_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.permission = perm;
+        }
+
+        if self.instance.activations().next().is_some() {
+            self.visibility.show(Instant::now());
+            self.show_popover_at(app, None);
+        }
+
+        let events: Vec<TrayEvent> = self
+            .tray_rx
+            .as_ref()
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default();
+
+        for event in events {
+            match event {
+                TrayEvent::TogglePopover(anchor) => {
+                    if self.visibility.on_tray_toggle(Instant::now()) {
+                        self.show_popover_at(app, Some(anchor));
+                    } else {
+                        self.hide_popover(app);
+                    }
+                }
+                TrayEvent::ToggleEnabled => {
+                    self.set_enabled(!self.config.enabled);
+                }
+                TrayEvent::Quit => {
+                    self.save_config_now();
+                    self.engine.suspend_now();
+                    app.quit();
+                    return;
+                }
+            }
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        if self.needs_window_config {
+            self.needs_window_config = false;
+            configure_popover_window();
+            set_accessory_activation_policy();
+        }
+        if let Some(anchor) = self.pending_anchor.take()
+            && let Some(monitor) = ui.window_monitor()
+        {
+            let (x, y) =
+                clamp_popover_position(anchor, (POPOVER_WIDTH, POPOVER_HEIGHT), monitor.work_area);
+            ui.set_window_position(x, y);
+        }
+
+        self.handle_file_dialogs(ui);
+        self.flush_debounced_config();
+
+        let should_hide = ui.key_pressed(Key::Escape)
+            || (!ui.window_focused() && self.visibility.on_focus_lost(Instant::now()));
+        if should_hide {
+            if ui.key_pressed(Key::Escape) {
+                self.visibility.hide();
+            }
+            self.save_config_now();
+            ui.hide_window();
+            return;
+        }
+
+        let mut quit_requested = false;
+        ui.column()
+            .size(Sizing::FILL, Sizing::FILL)
+            .p(8)
+            .children(|ui| {
+                ui.column()
+                    .w_fill()
+                    .h_fill()
+                    .bg_surface()
+                    .rounded_lg()
+                    .bordered()
+                    .shadow_lg()
+                    .p(14)
+                    .gap(10)
+                    .children(|ui| {
+                        self.render_header(ui);
+                        self.render_permission_banner(ui);
+                        ui.separator();
+                        self.render_volume_section(ui);
+                        ui.separator();
+                        self.render_sound_profiles(ui);
+                        ui.separator();
+                        self.render_spatial_and_import(ui);
+                        ui.spacer();
+                        ui.separator();
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.text("Local only · Zero telemetry").text_sm().muted();
+                                if ui
+                                    .button("Quit")
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Power)
+                                    .clicked()
+                                {
+                                    quit_requested = true;
+                                }
+                            });
+                    });
+            });
+
+        if quit_requested {
+            self.quit_requested = true;
+            self.save_config_now();
+            self.engine.suspend_now();
+            ui.close_window();
+            if let Some(waker) = &self.waker {
+                waker.wake();
+            }
+        }
+    }
+}
+
+fn sanitize_selection(mut config: AppConfig, installed: &[InstalledPack]) -> AppConfig {
+    if let SoundSelection::CustomPack(id) = &config.active_sound
+        && !installed.iter().any(|p| p.id == *id)
+    {
+        config.active_sound = SoundSelection::Builtin(BuiltinProfile::Thock);
+    }
+    config.sanitized()
+}

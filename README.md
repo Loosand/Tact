@@ -1,0 +1,49 @@
+# Tact
+
+Native, lightweight mechanical keyboard typing sound utility written in Rust (`CPUI` + `kira` + procedural DSP).
+
+- **Pure-CPU Native UI**: Built with [CPUI](https://cpui.io) — zero WebView, zero Electron, zero GPU context, ~3.4 MB Release binary.
+- **Zero-Asset Procedural DSP**: Three copyright-clean synthesized switch profiles (`Thock`, `Clicky`, `Typewriter`) with `key-down` / `key-up` separation, stabilizer cavity resonance for large keys (`Space` / `Enter` / `Backspace`), micro pitch/volume jitter, and QWERTY spatial panning.
+- **Mechvibes V1 / V2 Compatible**: Locally import Mechvibes folders or `.zip` archives (`config.json` V1/V2 single & multi).
+- **Power-Aware Audio**: Suspends the `cpal` audio stream smoothly after 30 seconds of idle typing and wakes in milliseconds on the next keystroke.
+- **Privacy & Security by Construction**:
+  - Zero network requests.
+  - Read-only `CGEventTap` (`kCGEventTapOptionListenOnly`) inspecting only physical hardware keycodes and repeat/modifier flags — never reading translated characters or text.
+  - Automatic silence in macOS Secure Input (password fields) and automatic pressed-key state reset across app/space switches, sleep/wake, and screen lock.
+  - `#![deny(unsafe_code)]` across all business crates (`tact-core`, `tact-audio`, `tact-ui`, `tact`); OS FFI is strictly isolated in `tact-platform` with `// SAFETY:` invariants.
+
+## Workspace Layout
+
+- `crates/tact-core` — Unified `PhysicalKey`, core traits (`SoundSource`, `KeyListener`, `TrayHost`), `EventDispatcher`, and local TOML `ConfigStore`.
+- `crates/tact-audio` — `kira` audio worker with 30s idle suspension, procedural DSP synthesizer, and Mechvibes V1/V2 parser + `miniz_oxide` `.zip` importer.
+- `crates/tact-platform` — Isolated OS FFI boundary (macOS `CGEventTap`, Accessibility/Input Monitoring checks, Secure Input, `NSStatusItem` tray host).
+- `crates/tact-ui` — Pure-CPU `cpui` menu bar popover interface.
+- `crates/tact` — Binary entry point (`tact`).
+
+## Quick Start (macOS)
+
+```bash
+# Launch Tact in the macOS menu bar (Release build ~3.4 MB)
+cargo run --release
+
+# Audition built-in DSP profiles from the terminal
+cargo run -- --preview thock
+cargo run -- --preview clicky
+cargo run -- --preview typewriter
+
+# Import a local Mechvibes folder or .zip pack and audition it
+cargo run -- --import /path/to/pack-or-zip
+cargo run -- --preview pack:<pack-id>
+
+# Run headless global CGEventTap listener in terminal
+cargo run -- --headless
+
+# Run formatting, clippy, and unit tests
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

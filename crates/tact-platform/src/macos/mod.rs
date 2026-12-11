@@ -1,0 +1,38 @@
+//! macOS platform FFI boundary (`CGEventTap`, Accessibility/Input Monitoring, Secure Input).
+
+pub mod key_listener;
+pub mod keycode;
+pub mod permissions;
+pub mod tray;
+
+pub use key_listener::{MacKeyListener, WorkspaceResetGuard};
+pub use permissions::{
+    check_input_permission, is_secure_input_enabled, open_accessibility_settings,
+    open_input_monitoring_settings,
+};
+pub use tray::{
+    MacTrayHost, activate_app, configure_popover_window, set_accessory_activation_policy,
+};
+
+#[allow(unsafe_code)]
+mod cocoa_str {
+    use std::ffi::c_void;
+
+    use objc2::rc::{Allocated, Retained};
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+
+    const UTF8_ENCODING: usize = 4;
+
+    pub(crate) fn ns_string(text: &str) -> Option<Retained<AnyObject>> {
+        // SAFETY: `alloc` returns an `Allocated<NSString>` initialized immediately with valid
+        // UTF-8 bytes and exact length; returns `nil` on failure.
+        unsafe {
+            let string: Allocated<AnyObject> = msg_send![class!(NSString), alloc];
+            let bytes = text.as_ptr().cast::<c_void>();
+            msg_send![string, initWithBytes: bytes, length: text.len(), encoding: UTF8_ENCODING]
+        }
+    }
+}
+
+pub(super) use cocoa_str::ns_string;

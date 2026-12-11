@@ -1,0 +1,21 @@
+[package]
+name = "tact"
+description = "Tact — native lightweight mechanical keyboard typing sound utility."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tact"
+path = "src/main.rs"
+
+[dependencies]
+tact-core.workspace = true
+tact-audio.workspace = true
+tact-platform.workspace = true
+tact-ui.workspace = true
+cpui-desktop.workspace = true
+
+[lints]
+workspace = true

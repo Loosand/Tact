@@ -1,0 +1,17 @@
+[package]
+name = "tact-ui"
+description = "Pure-CPU cpui menu bar popover interface for Tact."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+tact-core.workspace = true
+tact-audio.workspace = true
+tact-platform.workspace = true
+cpui.workspace = true
+cpui-desktop.workspace = true
+
+[lints]
+workspace = true

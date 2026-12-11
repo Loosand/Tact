@@ -1,0 +1,16 @@
+[package]
+name = "tact-audio"
+description = "Low-latency audio engine, procedural DSP switch synthesis, and Mechvibes pack support for Tact."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+tact-core.workspace = true
+kira.workspace = true
+miniz_oxide.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,80 @@
+//! Stub platform implementation for non-macOS targets (prepared for M3 Windows/Linux).
+
+use std::sync::mpsc::Sender;
+
+use tact_core::{KeyListener, ListenerEvent, PermissionState, TrayEvent, TrayHost};
+
+/// Stub key listener for platforms not yet implemented in M1.
+pub struct StubKeyListener;
+
+impl StubKeyListener {
+    /// Creates a stub listener.
+    #[must_use]
+    pub fn start(_tx: Sender<ListenerEvent>) -> Self {
+        Self
+    }
+}
+
+impl KeyListener for StubKeyListener {
+    fn permission_state(&self) -> PermissionState {
+        PermissionState::Unavailable
+    }
+
+    fn recheck_permission(&mut self) {}
+}
+
+/// No-op guard for non-macOS targets.
+pub struct WorkspaceResetGuard;
+
+impl WorkspaceResetGuard {
+    /// Installs no-op observers.
+    #[must_use]
+    pub fn install(_tx: Sender<ListenerEvent>) -> Self {
+        Self
+    }
+}
+
+/// Checks global input permission state.
+#[must_use]
+pub fn check_input_permission() -> PermissionState {
+    PermissionState::Unavailable
+}
+
+/// Opens system accessibility settings (no-op on stub targets).
+pub fn open_accessibility_settings() {}
+
+/// Opens system input monitoring settings (no-op on stub targets).
+pub fn open_input_monitoring_settings() {}
+
+/// Returns whether OS secure password input mode is active.
+#[must_use]
+pub fn is_secure_input_enabled() -> bool {
+    false
+}
+
+/// Stub tray host for non-macOS targets.
+pub struct StubTrayHost;
+
+impl StubTrayHost {
+    /// Installs a no-op tray host.
+    #[must_use]
+    pub fn install(
+        _tx: Sender<TrayEvent>,
+        _wake: impl Fn() + Send + Sync + 'static,
+    ) -> Option<Self> {
+        Some(Self)
+    }
+}
+
+impl TrayHost for StubTrayHost {
+    fn set_active(&mut self, _active: bool) {}
+}
+
+/// No-op on non-macOS targets.
+pub fn set_accessory_activation_policy() {}
+
+/// No-op on non-macOS targets.
+pub fn activate_app() {}
+
+/// No-op on non-macOS targets.
+pub fn configure_popover_window() {}
