@@ -67,6 +67,15 @@ pub fn request_input_permission() -> PermissionState {
     PermissionState::Unavailable
 }
 
+/// Prompts for accessibility permission (unavailable on stub targets).
+#[must_use]
+pub fn request_accessibility_permission() -> PermissionState {
+    PermissionState::Unavailable
+}
+
+/// Reveals the running executable in the system file manager (no-op on stub targets).
+pub fn reveal_current_app_in_finder() {}
+
 /// Opens system accessibility settings (no-op on stub targets).
 pub fn open_accessibility_settings() {}
 

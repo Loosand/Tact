@@ -26,8 +26,9 @@ use tact_core::{
 use tact_platform::{
     LoginItemStatus, PlatformKeyListener, PlatformTrayHost, WorkspaceResetGuard, activate_app,
     check_input_permission, configure_popover_window, is_secure_input_enabled, login_item_status,
-    open_accessibility_settings, open_input_monitoring_settings, request_input_permission,
-    set_accessory_activation_policy, set_login_item_enabled,
+    open_accessibility_settings, open_input_monitoring_settings, request_accessibility_permission,
+    request_input_permission, reveal_current_app_in_finder, set_accessory_activation_policy,
+    set_login_item_enabled,
 };
 
 use crate::keyboard::{KeyVisualState, render_mini_keyboard};
@@ -496,7 +497,26 @@ impl TactApp {
                         }
                     }
                     if ui.button("Accessibility").outline().small().clicked() {
-                        open_accessibility_settings();
+                        let state = request_accessibility_permission();
+                        self.permission = state;
+                        if state != PermissionState::Granted {
+                            open_accessibility_settings();
+                        }
+                        if let Some(listener) = &mut self.listener {
+                            listener.recheck_permission();
+                            self.permission = listener.permission_state();
+                        }
+                    }
+                });
+                ui.row().gap(6).children(|ui| {
+                    if ui
+                        .button("Reveal App")
+                        .outline()
+                        .small()
+                        .icon(IconName::FolderOpen)
+                        .clicked()
+                    {
+                        reveal_current_app_in_finder();
                     }
                     if ui
                         .button("Re-check")

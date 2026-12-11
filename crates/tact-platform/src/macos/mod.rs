@@ -11,7 +11,7 @@ pub use login_item::{LoginItemStatus, login_item_status, set_login_item_enabled}
 pub use permissions::{
     InputPermissionDetails, check_input_permission, input_permission_details,
     is_secure_input_enabled, open_accessibility_settings, open_input_monitoring_settings,
-    request_input_permission,
+    request_accessibility_permission, request_input_permission, reveal_current_app_in_finder,
 };
 pub use tray::{
     MacTrayHost, activate_app, configure_popover_window, set_accessory_activation_policy,

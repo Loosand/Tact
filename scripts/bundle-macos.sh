@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+INSTALL_TO_APPLICATIONS=false
+if [[ "${1:-}" == "--install" ]]; then
+    INSTALL_TO_APPLICATIONS=true
+fi
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -72,4 +77,14 @@ codesign --verify --deep --strict "$APP_DIR"
 
 BIN_SIZE=$(ls -lh "$MACOS_DIR/tact" | awk '{print $5}')
 echo "Built $APP_DIR (binary: $BIN_SIZE)"
-echo "Launch with: open \"$APP_DIR\""
+
+if [[ "$INSTALL_TO_APPLICATIONS" == true ]]; then
+    INSTALL_DIR="/Applications/Tact.app"
+    rm -rf "$INSTALL_DIR"
+    ditto "$APP_DIR" "$INSTALL_DIR"
+    codesign --verify --deep --strict "$INSTALL_DIR"
+    echo "Installed $INSTALL_DIR"
+    echo "Launch with: open \"$INSTALL_DIR\""
+else
+    echo "Launch with: open \"$APP_DIR\""
+fi

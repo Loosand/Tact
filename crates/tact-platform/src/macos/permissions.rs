@@ -2,6 +2,9 @@
 
 #![allow(unsafe_code)]
 
+use std::ffi::c_void;
+use std::path::PathBuf;
+
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
@@ -12,6 +15,7 @@ use super::ns_string;
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -73,6 +77,66 @@ pub fn request_input_permission() -> PermissionState {
     check_input_permission()
 }
 
+/// Prompts macOS to register Tact for Accessibility and returns the resulting permission state.
+#[must_use]
+pub fn request_accessibility_permission() -> PermissionState {
+    if let Some(key) = ns_string("AXTrustedCheckOptionPrompt") {
+        // SAFETY: Constructs `{ "AXTrustedCheckOptionPrompt": @YES }` with Foundation types
+        // and passes the retained `NSDictionary` pointer to `AXIsProcessTrustedWithOptions`.
+        unsafe {
+            let yes: Option<Retained<AnyObject>> =
+                msg_send![class!(NSNumber), numberWithBool: true];
+            if let Some(yes) = yes {
+                let opts: Option<Retained<AnyObject>> =
+                    msg_send![class!(NSDictionary), dictionaryWithObject: &*yes, forKey: &*key];
+                if let Some(opts) = opts {
+                    let _ = AXIsProcessTrustedWithOptions(Retained::as_ptr(&opts).cast::<c_void>());
+                }
+            }
+        }
+    }
+    check_input_permission()
+}
+
+fn current_app_bundle_or_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    for ancestor in exe.ancestors() {
+        if ancestor.extension().and_then(|e| e.to_str()) == Some("app") {
+            return Some(ancestor.to_path_buf());
+        }
+    }
+    Some(exe)
+}
+
+/// Reveals the running `Tact.app` bundle (or executable in dev builds) in Finder.
+pub fn reveal_current_app_in_finder() {
+    let Some(target) = current_app_bundle_or_exe() else {
+        return;
+    };
+    let Some(path_str) = target.to_str() else {
+        return;
+    };
+    let Some(ns_path) = ns_string(path_str) else {
+        return;
+    };
+    // SAFETY: Wraps the valid `NSString` path into a file `NSURL`, creates a single-element
+    // `NSArray`, and calls `activateFileViewerSelectingURLs:` on `[NSWorkspace sharedWorkspace]`.
+    unsafe {
+        let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), fileURLWithPath: &*ns_path];
+        let Some(url) = url else {
+            return;
+        };
+        let urls: Option<Retained<AnyObject>> = msg_send![class!(NSArray), arrayWithObject: &*url];
+        let Some(urls) = urls else {
+            return;
+        };
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        if !workspace.is_null() {
+            let _: () = msg_send![workspace, activateFileViewerSelectingURLs: &*urls];
+        }
+    }
+}
+
 /// Returns `true` when macOS Secure Event Input is active (for example in password fields).
 #[must_use]
 pub fn is_secure_input_enabled() -> bool {
@@ -129,5 +193,10 @@ mod tests {
             }
         );
         let _ = is_secure_input_enabled();
+    }
+
+    #[test]
+    fn current_app_bundle_or_exe_resolves_path() {
+        assert!(current_app_bundle_or_exe().is_some());
     }
 }
