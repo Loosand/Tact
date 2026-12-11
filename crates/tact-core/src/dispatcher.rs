@@ -1,7 +1,9 @@
 //! Key event state machine: press deduplication, repeat throttling, and acoustic feel shaping.
 
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::Instant;
 
 use crate::key::{KeyAction, KeyEvent, PhysicalKey};
 use crate::traits::SoundTrigger;

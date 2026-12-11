@@ -8,9 +8,12 @@ license.workspace = true
 
 [dependencies]
 tact-core.workspace = true
+cpui.workspace = true
+serde.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tact-audio.workspace = true
 tact-platform.workspace = true
-cpui.workspace = true
 cpui-desktop.workspace = true
 
 [lints]

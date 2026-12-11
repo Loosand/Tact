@@ -1,9 +1,9 @@
 //! Popover positioning math and blur/toggle race state machine.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cpui::Rect;
-use tact_core::TrayAnchor;
+use tact_core::{Instant, TrayAnchor};
 
 /// Logical width of the Tact popover window (including 8px outer shadow margin per side).
 pub const POPOVER_WIDTH: f32 = 348.0;

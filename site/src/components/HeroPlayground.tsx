@@ -1,7 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { BundledPackId, SiteContent } from "@/lib/content";
+import {
+  TactWasmPanel,
+  type TactWasmHandle,
+  type TactWebState,
+} from "@/components/TactWasmPanel";
+import type { BundledPackId, Locale, SiteContent } from "@/lib/content";
 import { panningForCode, soundEngine } from "@/lib/soundEngine";
 
 interface KeyDef {
@@ -106,7 +111,6 @@ interface KeycapSet {
   mod: KeyStyle;
   accent: KeyStyle;
   heatRgb: string;
-  swatch: [string, string];
 }
 
 const KEYCAP_SETS: Record<BundledPackId, KeycapSet> = {
@@ -130,7 +134,6 @@ const KEYCAP_SETS: Record<BundledPackId, KeycapSet> = {
       dishHighlight: "rgba(255,255,255,0.28)",
     },
     heatRgb: "216, 85, 37",
-    swatch: ["#ECEAE4", "#D85525"],
   },
   "eg-crystal-purple": {
     alpha: {
@@ -152,7 +155,6 @@ const KEYCAP_SETS: Record<BundledPackId, KeycapSet> = {
       dishHighlight: "rgba(255,255,255,0.24)",
     },
     heatRgb: "122, 95, 164",
-    swatch: ["#E6E5EB", "#7A5FA4"],
   },
   "topre-purple-hybrid-pbt": {
     alpha: {
@@ -174,7 +176,6 @@ const KEYCAP_SETS: Record<BundledPackId, KeycapSet> = {
       dishHighlight: "rgba(255,255,255,0.14)",
     },
     heatRgb: "168, 128, 72",
-    swatch: ["#D9D5CA", "#868278"],
   },
   "cherrymx-brown-pbt": {
     alpha: {
@@ -196,7 +197,6 @@ const KEYCAP_SETS: Record<BundledPackId, KeycapSet> = {
       dishHighlight: "rgba(255,255,255,0.24)",
     },
     heatRgb: "184, 93, 59",
-    swatch: ["#373940", "#B85D3B"],
   },
   "cherrymx-blue-pbt": {
     alpha: {
@@ -218,7 +218,6 @@ const KEYCAP_SETS: Record<BundledPackId, KeycapSet> = {
       dishHighlight: "rgba(255,255,255,0.25)",
     },
     heatRgb: "58, 107, 159",
-    swatch: ["#DFE4EA", "#3A6B9F"],
   },
 };
 
@@ -245,28 +244,46 @@ const DEMO_SEQUENCE: { code: string; delayAfterMs: number; holdMs?: number }[] =
 ];
 
 interface HeroPlaygroundProps {
+  locale: Locale;
   content: SiteContent["playground"];
 }
 
-export function HeroPlayground({ content }: HeroPlaygroundProps) {
-  const [enabled, setEnabled] = useState(true);
-  const [packId, setPackId] = useState<BundledPackId>("eg-oreo");
-  const [volume, setVolume] = useState(0.75);
-  const [spatialPanning, setSpatialPanning] = useState(true);
-  const [keyUpEnabled, setKeyUpEnabled] = useState(true);
-  const [heatmapEnabled, setHeatmapEnabled] = useState(true);
+export function HeroPlayground({ locale, content }: HeroPlaygroundProps) {
+  const wasmRef = useRef<TactWasmHandle>(null);
+
+  const [wasmState, setWasmState] = useState<TactWebState>({
+    enabled: true,
+    pack_id: "eg-oreo",
+    volume: 0.75,
+    spatial_panning: true,
+    release_volume: 0.75,
+    show_heatmap: true,
+    keystroke_count: 0,
+    wpm: 0,
+    last_code: "Space",
+    last_pan: 0,
+    dark_mode: true,
+  });
 
   const [activeKeys, setActiveKeys] = useState<Set<string>>(new Set());
   const [heatmap, setHeatmap] = useState<Record<string, number>>({});
-  const [lastPan, setLastPan] = useState(0);
-  const [lastCode, setLastCode] = useState<string>("Space");
-  const [keystrokeCount, setKeystrokeCount] = useState(0);
-  const [wpm, setWpm] = useState(0);
+  const [fallbackCount, setFallbackCount] = useState(0);
+  const [fallbackLastCode, setFallbackLastCode] = useState("Space");
+  const [fallbackPan, setFallbackPan] = useState(0);
   const [isDemoPlaying, setIsDemoPlaying] = useState(false);
 
-  const pressTimestamps = useRef<number[]>([]);
   const demoTimers = useRef<number[]>([]);
+  const prevCountRef = useRef<number>(0);
 
+  const handleWasmStateChange = useCallback((next: TactWebState) => {
+    if (prevCountRef.current > 0 && next.keystroke_count === 0) {
+      setHeatmap({});
+    }
+    prevCountRef.current = next.keystroke_count;
+    setWasmState(next);
+  }, []);
+
+  const packId = KEYCAP_SETS[wasmState.pack_id] ? wasmState.pack_id : "eg-oreo";
   const keycapSet = KEYCAP_SETS[packId];
   const activePack = useMemo(
     () => content.packs.find((p) => p.id === packId) ?? content.packs[0],
@@ -279,39 +296,37 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
 
   const recordKeyPress = useCallback(
     (code: string, isRepeat = false) => {
-      const pan = spatialPanning ? panningForCode(code) : 0;
       setActiveKeys((prev) => {
         const next = new Set(prev);
         next.add(code);
         return next;
       });
-      setLastPan(pan);
-      setLastCode(code);
-
       if (!isRepeat) {
-        const now = performance.now();
-        const recent = pressTimestamps.current.filter((t) => now - t <= 8000);
-        recent.push(now);
-        pressTimestamps.current = recent;
-        setKeystrokeCount((c) => c + 1);
         setHeatmap((prev) => ({ ...prev, [code]: (prev[code] ?? 0) + 1 }));
-        if (recent.length >= 2) {
-          const spanSec = Math.max(0.8, (now - recent[0]) / 1000);
-          setWpm(Math.min(240, Math.round((recent.length / 5 / spanSec) * 60)));
-        }
       }
 
-      if (enabled) {
+      if (wasmRef.current?.isReady()) {
+        wasmRef.current.keyDown(code, isRepeat);
+        return;
+      }
+
+      const pan = wasmState.spatial_panning ? panningForCode(code) : 0;
+      setFallbackLastCode(code);
+      setFallbackPan(pan);
+      if (!isRepeat) {
+        setFallbackCount((c) => c + 1);
+      }
+      if (wasmState.enabled) {
         void soundEngine.playKey(code, "down", {
           packId,
-          volume,
-          releaseVolume: keyUpEnabled ? 0.72 : 0,
-          spatialPanning,
+          volume: wasmState.volume,
+          releaseVolume: wasmState.release_volume,
+          spatialPanning: wasmState.spatial_panning,
           isRepeat,
         });
       }
     },
-    [enabled, keyUpEnabled, packId, spatialPanning, volume],
+    [packId, wasmState.enabled, wasmState.release_volume, wasmState.spatial_panning, wasmState.volume],
   );
 
   const recordKeyRelease = useCallback(
@@ -322,29 +337,23 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
         next.delete(code);
         return next;
       });
-      if (enabled && keyUpEnabled) {
+
+      if (wasmRef.current?.isReady()) {
+        wasmRef.current.keyUp(code);
+        return;
+      }
+
+      if (wasmState.enabled && wasmState.release_volume > 0.01) {
         void soundEngine.playKey(code, "up", {
           packId,
-          volume,
-          releaseVolume: 0.72,
-          spatialPanning,
+          volume: wasmState.volume,
+          releaseVolume: wasmState.release_volume,
+          spatialPanning: wasmState.spatial_panning,
         });
       }
     },
-    [enabled, keyUpEnabled, packId, spatialPanning, volume],
+    [packId, wasmState.enabled, wasmState.release_volume, wasmState.spatial_panning, wasmState.volume],
   );
-
-  // Decay WPM to 0 when typing pauses
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      const now = performance.now();
-      const recent = pressTimestamps.current.filter((t) => now - t <= 4500);
-      if (recent.length === 0 && wpm !== 0) {
-        setWpm(0);
-      }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [wpm]);
 
   // Global keyboard listener when page focused (skips inputs/textareas & browser modifiers)
   useEffect(() => {
@@ -374,6 +383,7 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
 
     const onBlur = () => {
       setActiveKeys(new Set());
+      wasmRef.current?.resetPressed();
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -393,6 +403,7 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
     demoTimers.current = [];
     setIsDemoPlaying(false);
     setActiveKeys(new Set());
+    wasmRef.current?.resetPressed();
   }, []);
 
   const startDemo = useCallback(() => {
@@ -433,14 +444,9 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
     return vals.length ? Math.max(...vals, 1) : 1;
   }, [heatmap]);
 
-  const handlePackSelect = (id: BundledPackId, audition = false) => {
-    setPackId(id);
-    if (audition) {
-      void soundEngine.playCadence(id, volume, spatialPanning);
-    } else {
-      void soundEngine.preload(id);
-    }
-  };
+  const displayedCount = wasmState.keystroke_count || fallbackCount;
+  const displayedCode = wasmState.keystroke_count > 0 ? wasmState.last_code : fallbackLastCode;
+  const displayedPan = wasmState.keystroke_count > 0 ? wasmState.last_pan : fallbackPan;
 
   return (
     <div id="playground" className="mx-auto max-w-[1120px]">
@@ -466,15 +472,15 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
           </svg>
           <span className="text-[12px] font-medium text-[#F5F6F8]">Tact</span>
           <span className="text-[11px] text-[#6B7280]">
-            {enabled ? content.menuOpenPanel : content.menuMuted}
+            {wasmState.enabled ? content.menuOpenPanel : content.menuMuted}
           </span>
         </div>
       </div>
 
-      {/* Main Split Desk Stage: Sculpted Matte 65% Keyboard + Native Tact Popover */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_310px] lg:items-stretch">
+      {/* Main Split Desk Stage: Sculpted Matte 65% Keyboard + Live Compiled Rust/cpui Popover */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_332px] lg:items-start">
         {/* Left: Matte Industrial 65% Hardware Desk Stage */}
-        <div className="flex flex-col justify-between rounded-[20px] border border-white/[0.08] bg-[#0E1014] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-5">
+        <div className="flex min-h-[514px] flex-col justify-between rounded-[20px] border border-white/[0.08] bg-[#0E1014] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-5">
           {/* Card header: active pack name · feel + monochrome Demo button */}
           <div className="mb-4 flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-baseline gap-2">
@@ -534,7 +540,7 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
                     {row.map((keyDef) => {
                       const isPressed = activeKeys.has(keyDef.code);
                       const heatCount = heatmap[keyDef.code] ?? 0;
-                      const heatRatio = heatmapEnabled
+                      const heatRatio = wasmState.show_heatmap
                         ? Math.min(1, heatCount / Math.max(2, maxHeat))
                         : 0;
 
@@ -629,17 +635,17 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
               <div className="flex items-center gap-1.5">
                 <span className="text-[#6B7280]">{content.keysLabel}</span>
                 <span className="font-mono font-medium text-[#E5E7EB]">
-                  {keystrokeCount}
+                  {displayedCount}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-[#6B7280]">{content.wpmLabel}</span>
-                <span className="font-mono font-medium text-[#E5E7EB]">{wpm}</span>
+                <span className="font-mono font-medium text-[#E5E7EB]">{wasmState.wpm}</span>
               </div>
               <div className="hidden items-center gap-1.5 sm:flex">
                 <span className="text-[#6B7280]">Key</span>
                 <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#D1D5DB]">
-                  {lastCode}
+                  {displayedCode}
                 </span>
               </div>
             </div>
@@ -652,7 +658,7 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
                 <div
                   className="absolute top-0 h-1.5 w-2.5 -translate-x-1/2 rounded-full bg-[#E5E7EB] transition-[left] duration-100"
                   style={{
-                    left: `${50 + (spatialPanning ? lastPan * 140 : 0)}%`,
+                    left: `${50 + (wasmState.spatial_panning ? displayedPan * 140 : 0)}%`,
                   }}
                 />
               </div>
@@ -661,174 +667,12 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
           </div>
         </div>
 
-        {/* Right: Native-Feeling Tact Popover */}
-        <div className="flex flex-col justify-between rounded-[20px] border border-white/[0.08] bg-[#111317] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-          <div>
-            {/* Popover Header */}
-            <div className="mb-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="text-[14px] font-semibold tracking-tight text-[#F5F6F8]">
-                  Tact
-                </span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    enabled
-                      ? "bg-[#34D399]/12 text-[#34D399]"
-                      : "bg-white/[0.06] text-[#6B7280]"
-                  }`}
-                >
-                  {enabled ? "Active" : "Muted"}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={enabled}
-                aria-label="Toggle Tact sound"
-                onClick={() => setEnabled((v) => !v)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 ${
-                  enabled ? "bg-[#D97706]" : "bg-white/[0.14]"
-                }`}
-              >
-                <span
-                  className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform duration-200 ${
-                    enabled ? "translate-x-5" : "translate-x-0"
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* Master Volume Slider */}
-            <div className="mb-4 rounded-xl border border-white/[0.08] bg-black/30 px-3 py-2.5">
-              <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                <span className="text-[#9CA3AF]">{content.volumeLabel}</span>
-                <span className="font-mono font-num text-[#F5F6F8]">
-                  {Math.round(volume * 100)}%
-                </span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 16 16"
-                  className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]"
-                  fill="currentColor"
-                >
-                  <path d="M7.5 3.2L4.2 6H2v4h2.2l3.3 2.8V3.2zm3.2 2.1a4 4 0 010 5.4l-.9-.9a2.7 2.7 0 000-3.6l.9-.9zm1.9-1.9a6.5 6.5 0 010 9.2l-.9-.9a5.2 5.2 0 000-7.4l.9-.9z" />
-                </svg>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(volume * 100)}
-                  onChange={(e) => setVolume(Number(e.target.value) / 100)}
-                  aria-label={content.volumeLabel}
-                  style={{ accentColor: "#D97706" }}
-                  className="h-1.5 w-full cursor-pointer rounded-full bg-white/15"
-                />
-              </div>
-            </div>
-
-            {/* 5 Bundled CC BY 4.0 Sound Packs */}
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6B7280]">
-                {content.packsHeading}
-              </span>
-              <span className="font-mono text-[10px] text-[#6B7280]">5 Packs</span>
-            </div>
-
-            <div className="space-y-1.5">
-              {content.packs.map((pack) => {
-                const selected = pack.id === packId;
-                const swatch = KEYCAP_SETS[pack.id].swatch;
-                return (
-                  <div
-                    key={pack.id}
-                    className={`flex items-center justify-between rounded-xl border px-2.5 py-2 transition-colors ${
-                      selected
-                        ? "border-white/[0.14] bg-white/[0.06]"
-                        : "border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.04]"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handlePackSelect(pack.id, false)}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                    >
-                      {/* 2-Tone Matte Keycap Swatch */}
-                      <span
-                        aria-hidden="true"
-                        className="h-2.5 w-2.5 shrink-0 rounded-[3px] border border-white/15"
-                        style={{
-                          background: `linear-gradient(135deg, ${swatch[0]} 50%, ${swatch[1]} 50%)`,
-                        }}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-medium text-[#F5F6F8]">
-                          {pack.name}
-                        </span>
-                        <span className="block truncate text-[10.5px] text-[#6B7280]">
-                          {pack.feel}
-                        </span>
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handlePackSelect(pack.id, true)}
-                      title={`Audition ${pack.name}`}
-                      aria-label={`Audition ${pack.name}`}
-                      className={`ml-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-[10px] transition-colors ${
-                        selected
-                          ? "border-white/[0.14] bg-white/[0.08] text-[#F5F6F8]"
-                          : "border-white/[0.08] bg-black/30 text-[#9CA3AF] hover:text-[#F5F6F8]"
-                      }`}
-                    >
-                      ▶
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Bottom Quick Toggles */}
-          <div className="mt-4 grid grid-cols-3 gap-1.5 border-t border-white/[0.08] pt-3 text-[10.5px]">
-            <button
-              type="button"
-              onClick={() => setSpatialPanning((v) => !v)}
-              className={`rounded-lg border px-2 py-1.5 font-medium transition-colors ${
-                spatialPanning
-                  ? "border-white/[0.14] bg-white/[0.08] text-[#F5F6F8]"
-                  : "border-white/[0.06] bg-transparent text-[#6B7280]"
-              }`}
-            >
-              {content.stereoLabel}
-            </button>
-            <button
-              type="button"
-              onClick={() => setKeyUpEnabled((v) => !v)}
-              className={`rounded-lg border px-2 py-1.5 font-medium transition-colors ${
-                keyUpEnabled
-                  ? "border-white/[0.14] bg-white/[0.08] text-[#F5F6F8]"
-                  : "border-white/[0.06] bg-transparent text-[#6B7280]"
-              }`}
-            >
-              {content.keyUpLabel}
-            </button>
-            <button
-              type="button"
-              onClick={() => setHeatmapEnabled((v) => !v)}
-              className={`rounded-lg border px-2 py-1.5 font-medium transition-colors ${
-                heatmapEnabled
-                  ? "border-white/[0.14] bg-white/[0.08] text-[#F5F6F8]"
-                  : "border-white/[0.06] bg-transparent text-[#6B7280]"
-              }`}
-            >
-              {content.heatmapLabel}
-            </button>
-          </div>
-        </div>
+        {/* Right: Real Compiled Tact cpui App Running in WebAssembly */}
+        <TactWasmPanel
+          ref={wasmRef}
+          locale={locale}
+          onStateChange={handleWasmStateChange}
+        />
       </div>
     </div>
   );

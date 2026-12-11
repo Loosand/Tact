@@ -55,7 +55,7 @@ export function LandingPage({ locale }: { locale: Locale }) {
             <p className="mt-4 text-[12px] text-[#6B7280]">{content.hero.hint}</p>
           </div>
 
-          <HeroPlayground content={content.playground} />
+          <HeroPlayground locale={locale} content={content.playground} />
         </section>
 
         {/* 2. Interactive Workflow Tabs */}

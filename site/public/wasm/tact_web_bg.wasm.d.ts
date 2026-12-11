@@ -1,0 +1,35 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const __wbg_tactwasm_free: (a: number, b: number) => void;
+export const register_font: (a: number, b: number, c: number, d: number, e: number) => void;
+export const tactwasm_cursor_css: (a: number, b: number) => void;
+export const tactwasm_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+export const tactwasm_next_wake_ms: (a: number) => number;
+export const tactwasm_physical_key_down: (a: number, b: number, c: number, d: number) => void;
+export const tactwasm_physical_key_up: (a: number, b: number, c: number) => void;
+export const tactwasm_pixel_height: (a: number) => number;
+export const tactwasm_pixel_width: (a: number) => number;
+export const tactwasm_pointer_down: (a: number, b: number, c: number) => void;
+export const tactwasm_pointer_leave: (a: number) => void;
+export const tactwasm_pointer_move: (a: number, b: number, c: number) => void;
+export const tactwasm_pointer_up: (a: number, b: number, c: number) => void;
+export const tactwasm_render_if_dirty: (a: number) => number;
+export const tactwasm_reset_pressed: (a: number) => void;
+export const tactwasm_rgba_len: (a: number) => number;
+export const tactwasm_rgba_ptr: (a: number) => number;
+export const tactwasm_set_locale: (a: number, b: number, c: number) => void;
+export const tactwasm_set_system_dark: (a: number, b: number) => void;
+export const tactwasm_state_json: (a: number, b: number) => void;
+export const tactwasm_take_audio_events_json: (a: number, b: number) => void;
+export const tactwasm_take_open_url: (a: number, b: number) => void;
+export const tactwasm_wheel: (a: number, b: number, c: number) => void;
+export const __wbindgen_export: (a: number, b: number) => number;
+export const __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_export3: (a: number, b: number, c: number) => void;
+export const __wbindgen_export4: (a: number) => void;
+export const __wbindgen_export5: () => number;
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __wbindgen_add_to_stack_pointer: (a: number) => number;
+export const __wbindgen_export6: (a: number) => void;
+export const __wbindgen_start: () => void;

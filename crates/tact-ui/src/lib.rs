@@ -4,28 +4,40 @@
 pub mod i18n;
 pub mod keyboard;
 pub mod popover;
+pub mod web_view;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{self, Receiver};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
 
+#[cfg(not(target_arch = "wasm32"))]
 use cpui::{
-    App, AppControl, Appearance, Color, CursorIcon, FileDialog, FileDialogOutcome, IconName, Key,
-    Options, Sizing, Theme, Ui, Waker, Window,
+    App, AppControl, Appearance, FileDialog, FileDialogOutcome, Key, Options, Waker, Window,
 };
+use cpui::{Color, CursorIcon, IconName, Sizing, Theme, Ui};
+#[cfg(not(target_arch = "wasm32"))]
 use cpui_desktop::SingleInstance;
+#[cfg(not(target_arch = "wasm32"))]
 use tact_audio::{
     AudioEngine, DownloadPackCandidate, InstalledPack, import_sound_pack, remove_installed_pack,
     resolve_bundled_packs_dir, scan_bundled_packs, scan_downloads_for_packs, scan_installed_packs,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use tact_core::{
-    AppConfig, ConfigStore, DEFAULT_BUNDLED_PACK_ID, EventDispatcher, KeyAction, KeyListener,
-    Language, ListenerEvent, PermissionState, PhysicalKey, SoundSelection, SoundTrigger,
-    ThemePreference, TrayAnchor, TrayEvent, TrayHost,
+    AppConfig, ConfigStore, DEFAULT_BUNDLED_PACK_ID, EventDispatcher, Instant, KeyAction,
+    KeyListener, Language, ListenerEvent, PermissionState, PhysicalKey, SoundSelection,
+    SoundTrigger, ThemePreference, TrayAnchor, TrayEvent, TrayHost,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use tact_platform::{
     AudioDeviceChangeGuard, LoginItemStatus, PlatformKeyListener, PlatformTrayHost,
     WorkspaceResetGuard, activate_app, check_input_permission, configure_popover_window,
@@ -35,36 +47,46 @@ use tact_platform::{
     system_prefers_chinese,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::i18n::{Strings, resolve_language};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::keyboard::{KeyVisualState, render_mini_keyboard};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::popover::{
     POPOVER_HEIGHT, POPOVER_WIDTH, PopoverVisibility, clamp_popover_position,
     initial_anchor_position,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 const POPOVER_WINDOW_KEY: &str = "popover";
+#[cfg(not(target_arch = "wasm32"))]
 const PANEL_WINDOW_KEY: &str = "panel";
+#[cfg(not(target_arch = "wasm32"))]
 const DIALOG_IMPORT_FOLDER: &str = "import_folder";
+#[cfg(not(target_arch = "wasm32"))]
 const DIALOG_IMPORT_ZIP: &str = "import_zip";
+#[cfg(not(target_arch = "wasm32"))]
 const DIALOG_REMOVE_PACK: &str = "confirm_remove_pack";
+#[cfg(not(target_arch = "wasm32"))]
 const CONFIG_DEBOUNCE: Duration = Duration::from_millis(220);
-const MECHVIBES_HUB_URL: &str = "https://mechvibes.com/sound-packs";
+pub(crate) const MECHVIBES_HUB_URL: &str = "https://mechvibes.com/sound-packs";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum ActiveTab {
+pub(crate) enum ActiveTab {
     #[default]
     Sounds,
     Library,
     Settings,
 }
 
-struct CommunityPackPlaceholder {
-    name: &'static str,
-    author: &'static str,
-    match_token: &'static str,
+pub(crate) struct CommunityPackPlaceholder {
+    pub(crate) name: &'static str,
+    pub(crate) author: &'static str,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) match_token: &'static str,
 }
 
-const COMMUNITY_PICKS: &[CommunityPackPlaceholder] = &[
+pub(crate) const COMMUNITY_PICKS: &[CommunityPackPlaceholder] = &[
     CommunityPackPlaceholder {
         name: "WOB Rainy 75 PRO",
         author: "Laika/Raika",
@@ -92,6 +114,14 @@ const COMMUNITY_PICKS: &[CommunityPackPlaceholder] = &[
     },
 ];
 
+pub(crate) fn tact_light_theme() -> Theme {
+    Theme::light().with_accent(Color::hex(0xD97706))
+}
+
+pub(crate) fn tact_dark_theme() -> Theme {
+    Theme::dark().with_accent(Color::hex(0xF59E0B))
+}
+
 /// Launches the Tact menu bar application using `cpui::run_in_background`.
 ///
 /// When `open_panel_on_start` is `true`, opens the independent control panel window on startup
@@ -100,6 +130,7 @@ const COMMUNITY_PICKS: &[CommunityPackPlaceholder] = &[
 /// # Errors
 ///
 /// Returns an error string if the `cpui` event loop fails to initialize.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_app(
     store: ConfigStore,
     instance: SingleInstance,
@@ -110,6 +141,7 @@ pub fn run_app(
     cpui::run_in_background(Options::new("Tact"), app).map_err(|e| e.to_string())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct TactApp {
     store: ConfigStore,
     config: AppConfig,
@@ -151,6 +183,7 @@ struct TactApp {
     waker: Option<Waker>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl TactApp {
     fn new(
         store: ConfigStore,
@@ -1277,14 +1310,14 @@ impl TactApp {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RowAction {
+pub(crate) enum RowAction {
     Select,
     Preview,
     Remove,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_profile_row(
+pub(crate) fn render_profile_row(
     ui: &mut Ui<'_>,
     theme: &Theme,
     title: &str,
@@ -1358,6 +1391,7 @@ fn render_profile_row(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl TactApp {
     fn render_controls(&mut self, ui: &mut Ui<'_>, is_popover: bool, quit_requested: &mut bool) {
         self.render_header(ui, is_popover);
@@ -1422,6 +1456,7 @@ impl TactApp {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl App for TactApp {
     fn update(&mut self, app: &mut AppControl<'_>) {
         let first_init = !self.initialized;
@@ -1492,9 +1527,7 @@ impl App for TactApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         if self.theme_applied != Some(self.config.theme) {
             self.theme_applied = Some(self.config.theme);
-            let light = Theme::light().with_accent(Color::hex(0xD97706));
-            let dark = Theme::dark().with_accent(Color::hex(0xF59E0B));
-            ui.set_themes(light, dark);
+            ui.set_themes(tact_light_theme(), tact_dark_theme());
             let appearance = match self.config.theme {
                 ThemePreference::System => Appearance::System,
                 ThemePreference::Light => Appearance::Light,
@@ -1589,6 +1622,7 @@ impl App for TactApp {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn sanitize_selection(
     mut config: AppConfig,
     bundled: &[InstalledPack],

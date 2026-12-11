@@ -2576,6 +2576,7 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "toml",
+ "web-time",
 ]
 
 [[package]]
@@ -2593,9 +2594,21 @@ version = "0.0.0"
 dependencies = [
  "cpui",
  "cpui-desktop",
+ "serde",
  "tact-audio",
  "tact-core",
  "tact-platform",
+]
+
+[[package]]
+name = "tact-web"
+version = "0.0.0"
+dependencies = [
+ "cpui",
+ "serde_json",
+ "tact-core",
+ "tact-ui",
+ "wasm-bindgen",
 ]
 
 [[package]]

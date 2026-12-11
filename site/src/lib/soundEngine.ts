@@ -19,6 +19,9 @@ export interface PlayKeyOptions {
   releaseVolume: number;
   spatialPanning: boolean;
   isRepeat?: boolean;
+  gainOverride?: number;
+  panOverride?: number;
+  pitchJitterOverride?: number;
 }
 
 const LEFT_RIGHT_PAN: Record<string, number> = {
@@ -174,29 +177,43 @@ class TactWebSoundEngine {
     action: "down" | "up",
     opts: PlayKeyOptions,
   ): Promise<void> {
-    if (opts.volume <= 0.005) return;
-    if (action === "up" && opts.releaseVolume <= 0.01) return;
+    if (opts.gainOverride === undefined) {
+      if (opts.volume <= 0.005) return;
+      if (action === "up" && opts.releaseVolume <= 0.01) return;
+    } else if (opts.gainOverride <= 0.005) {
+      return;
+    }
 
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    let actionGain = 1.0;
-    const nowMs = performance.now();
-    if (action === "down") {
-      const dt = nowMs - this.lastDownAt;
-      if (this.lastDownAt > 0 && dt < 65) {
-        const frac = Math.max(0, dt / 65);
-        actionGain = 0.8 + 0.2 * frac;
-      }
-      this.lastDownAt = nowMs;
+    const ampJitter = 1.0 + (Math.random() * 2 - 1) * 0.08;
+    let finalGain: number;
+    if (opts.gainOverride !== undefined) {
+      finalGain = Math.min(1.0, Math.max(0.01, opts.gainOverride * ampJitter));
     } else {
-      actionGain = opts.releaseVolume;
+      let actionGain = 1.0;
+      const nowMs = performance.now();
+      if (action === "down") {
+        const dt = nowMs - this.lastDownAt;
+        if (this.lastDownAt > 0 && dt < 65) {
+          const frac = Math.max(0, dt / 65);
+          actionGain = 0.8 + 0.2 * frac;
+        }
+        this.lastDownAt = nowMs;
+      } else {
+        actionGain = opts.releaseVolume;
+      }
+      const repeatFactor = opts.isRepeat ? 0.56 : 1.0;
+      finalGain = Math.min(1.0, Math.max(0.01, opts.volume * actionGain * ampJitter * repeatFactor));
     }
 
-    const ampJitter = 1.0 + (Math.random() * 2 - 1) * 0.08;
-    const repeatFactor = opts.isRepeat ? 0.56 : 1.0;
-    const finalGain = Math.min(1.0, Math.max(0.01, opts.volume * actionGain * ampJitter * repeatFactor));
-    const panVal = opts.spatialPanning ? panningForCode(code) * 0.85 : 0;
+    const panVal =
+      opts.panOverride !== undefined
+        ? opts.panOverride
+        : opts.spatialPanning
+          ? panningForCode(code) * 0.85
+          : 0;
 
     const pack = await this.preload(opts.packId);
     if (pack?.buffer && pack.fallbackKeys.length > 0) {
@@ -209,7 +226,8 @@ class TactWebSoundEngine {
         const durSec = Math.min(0.28, Math.max(0.02, (slice[1] - slice[0]) / 1000));
         const source = ctx.createBufferSource();
         source.buffer = pack.buffer;
-        source.playbackRate.value = 1.0 + (Math.random() * 2 - 1) * 0.02;
+        source.playbackRate.value =
+          opts.pitchJitterOverride ?? 1.0 + (Math.random() * 2 - 1) * 0.02;
 
         const gainNode = ctx.createGain();
         gainNode.gain.value = finalGain;

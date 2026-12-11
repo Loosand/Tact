@@ -1,10 +1,10 @@
 //! Live 65% vector mechanical keyboard visualizer rendered on `cpui::Ui::canvas`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cpui::{CursorIcon, Rect, Sizing, Ui};
-use tact_core::{KeyAction, PhysicalKey};
+use tact_core::{Instant, KeyAction, PhysicalKey};
 
 const TOTAL_UNITS_X: f32 = 16.0;
 const TOTAL_ROWS: usize = 5;

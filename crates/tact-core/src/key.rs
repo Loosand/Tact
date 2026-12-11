@@ -577,6 +577,105 @@ impl PhysicalKey {
             Self::Unknown(_) => return None,
         })
     }
+
+    /// Maps a DOM `KeyboardEvent.code` string into a unified [`PhysicalKey`].
+    #[must_use]
+    pub fn from_web_code(code: &str) -> Option<Self> {
+        Some(match code {
+            "Escape" => Self::Escape,
+            "Backquote" => Self::Backquote,
+            "Tab" => Self::Tab,
+            "CapsLock" => Self::CapsLock,
+            "ShiftLeft" => Self::ShiftLeft,
+            "ShiftRight" => Self::ShiftRight,
+            "ControlLeft" => Self::ControlLeft,
+            "ControlRight" => Self::ControlRight,
+            "AltLeft" => Self::AltLeft,
+            "AltRight" => Self::AltRight,
+            "MetaLeft" => Self::MetaLeft,
+            "MetaRight" => Self::MetaRight,
+            "Space" => Self::Space,
+            "Enter" | "NumpadEnter" => Self::Enter,
+            "Backspace" => Self::Backspace,
+            "Delete" => Self::Delete,
+            "ArrowUp" => Self::ArrowUp,
+            "ArrowDown" => Self::ArrowDown,
+            "ArrowLeft" => Self::ArrowLeft,
+            "ArrowRight" => Self::ArrowRight,
+            "Home" => Self::Home,
+            "End" => Self::End,
+            "PageUp" => Self::PageUp,
+            "PageDown" => Self::PageDown,
+            "F1" => Self::F1,
+            "F2" => Self::F2,
+            "F3" => Self::F3,
+            "F4" => Self::F4,
+            "F5" => Self::F5,
+            "F6" => Self::F6,
+            "F7" => Self::F7,
+            "F8" => Self::F8,
+            "F9" => Self::F9,
+            "F10" => Self::F10,
+            "F11" => Self::F11,
+            "F12" => Self::F12,
+            "Digit0" => Self::Digit0,
+            "Digit1" => Self::Digit1,
+            "Digit2" => Self::Digit2,
+            "Digit3" => Self::Digit3,
+            "Digit4" => Self::Digit4,
+            "Digit5" => Self::Digit5,
+            "Digit6" => Self::Digit6,
+            "Digit7" => Self::Digit7,
+            "Digit8" => Self::Digit8,
+            "Digit9" => Self::Digit9,
+            "Minus" => Self::Minus,
+            "Equal" => Self::Equal,
+            "BracketLeft" => Self::BracketLeft,
+            "BracketRight" => Self::BracketRight,
+            "Backslash" => Self::Backslash,
+            "Semicolon" => Self::Semicolon,
+            "Quote" => Self::Quote,
+            "Comma" => Self::Comma,
+            "Period" => Self::Period,
+            "Slash" => Self::Slash,
+            "KeyA" => Self::KeyA,
+            "KeyB" => Self::KeyB,
+            "KeyC" => Self::KeyC,
+            "KeyD" => Self::KeyD,
+            "KeyE" => Self::KeyE,
+            "KeyF" => Self::KeyF,
+            "KeyG" => Self::KeyG,
+            "KeyH" => Self::KeyH,
+            "KeyI" => Self::KeyI,
+            "KeyJ" => Self::KeyJ,
+            "KeyK" => Self::KeyK,
+            "KeyL" => Self::KeyL,
+            "KeyM" => Self::KeyM,
+            "KeyN" => Self::KeyN,
+            "KeyO" => Self::KeyO,
+            "KeyP" => Self::KeyP,
+            "KeyQ" => Self::KeyQ,
+            "KeyR" => Self::KeyR,
+            "KeyS" => Self::KeyS,
+            "KeyT" => Self::KeyT,
+            "KeyU" => Self::KeyU,
+            "KeyV" => Self::KeyV,
+            "KeyW" => Self::KeyW,
+            "KeyX" => Self::KeyX,
+            "KeyY" => Self::KeyY,
+            "KeyZ" => Self::KeyZ,
+            _ => return None,
+        })
+    }
+
+    /// Returns the DOM `KeyboardEvent.code` string for this [`PhysicalKey`].
+    #[must_use]
+    pub const fn web_code(self) -> &'static str {
+        match self.v2_key_name() {
+            Some(name) => name,
+            None => "Unknown",
+        }
+    }
 }
 
 #[cfg(test)]
@@ -600,5 +699,28 @@ mod tests {
         assert_eq!(PhysicalKey::Space.v1_scancode(), Some(57));
         assert_eq!(PhysicalKey::Space.v2_key_name(), Some("Space"));
         assert_eq!(PhysicalKey::Unknown(999).v2_key_name(), None);
+    }
+
+    #[test]
+    fn web_code_round_trips() {
+        for key in [
+            PhysicalKey::Escape,
+            PhysicalKey::KeyA,
+            PhysicalKey::KeyZ,
+            PhysicalKey::Digit5,
+            PhysicalKey::Space,
+            PhysicalKey::Enter,
+            PhysicalKey::ShiftLeft,
+            PhysicalKey::ArrowRight,
+        ] {
+            let code = key.web_code();
+            assert_eq!(PhysicalKey::from_web_code(code), Some(key));
+        }
+        assert_eq!(
+            PhysicalKey::from_web_code("NumpadEnter"),
+            Some(PhysicalKey::Enter)
+        );
+        assert_eq!(PhysicalKey::Unknown(42).web_code(), "Unknown");
+        assert_eq!(PhysicalKey::from_web_code("NonExistentKey"), None);
     }
 }
