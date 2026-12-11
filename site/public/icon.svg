@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="outer" x1="64" y1="12" x2="64" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#242830" />
+      <stop offset="100%" stop-color="#12141A" />
+    </linearGradient>
+    <linearGradient id="dish" x1="64" y1="24" x2="64" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#323743" />
+      <stop offset="100%" stop-color="#1F232B" />
+    </linearGradient>
+    <radialGradient id="amberGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect x="12" y="12" width="104" height="104" rx="24" fill="url(#outer)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5" />
+  <rect x="25" y="22" width="78" height="74" rx="16" fill="url(#dish)" stroke="rgba(255,255,255,0.09)" stroke-width="1" />
+  <rect x="46" y="41" width="36" height="9" rx="3.5" fill="#F4F5F7" />
+  <rect x="59.5" y="45" width="9" height="29" rx="3.5" fill="#F4F5F7" />
+  <circle cx="64" cy="84" r="9" fill="url(#amberGlow)" />
+  <circle cx="64" cy="84" r="3.6" fill="#F59E0B" />
+</svg>

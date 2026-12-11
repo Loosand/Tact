@@ -1,0 +1,29 @@
+{
+  "name": "tact-site",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "sync:packs": "node scripts/sync-packs.mjs",
+    "predev": "node scripts/sync-packs.mjs",
+    "dev": "next dev",
+    "prebuild": "node scripts/sync-packs.mjs",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "lucide-react": "^1.83.0",
+    "motion": "^14.14.0",
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.0"
+  }
+}
