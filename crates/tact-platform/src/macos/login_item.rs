@@ -5,8 +5,8 @@
 use std::ffi::CStr;
 use std::ptr;
 
-use objc2::msg_send;
-use objc2::runtime::{AnyClass, AnyObject, Bool};
+use objc2::runtime::{AnyObject, Bool};
+use objc2::{class, msg_send};
 
 #[link(name = "ServiceManagement", kind = "framework")]
 unsafe extern "C" {}
@@ -37,9 +37,7 @@ pub fn login_item_status() -> LoginItemStatus {
     if !running_from_app_bundle() {
         return LoginItemStatus::Unavailable;
     }
-    let Some(cls) = AnyClass::get(c"SMAppService") else {
-        return LoginItemStatus::Unavailable;
-    };
+    let cls = class!(SMAppService);
     // SAFETY: `SMAppService.mainAppService` and `.status` are public macOS 13+ APIs.
     unsafe {
         let service: *mut AnyObject = msg_send![cls, mainAppService];
@@ -60,9 +58,7 @@ pub fn set_login_item_enabled(enabled: bool) -> Result<LoginItemStatus, String> 
     if !running_from_app_bundle() {
         return Err("Launch at Login requires running Tact.app".to_string());
     }
-    let Some(cls) = AnyClass::get(c"SMAppService") else {
-        return Err("SMAppService requires macOS 13 or newer".to_string());
-    };
+    let cls = class!(SMAppService);
 
     // SAFETY: Calls `mainAppService`, then `registerAndReturnError:` or `unregisterAndReturnError:`
     // passing a valid pointer to a nullable `*mut AnyObject` (`NSError**`).

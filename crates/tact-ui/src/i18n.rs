@@ -61,20 +61,12 @@ pub struct Strings {
     pub stat_wpm: &'static str,
     /// Keyboard telemetry: peak WPM label.
     pub stat_peak: &'static str,
-    /// Hint shown beside mini keyboard telemetry.
-    pub tip_keyboard: &'static str,
-    /// Volume section label.
-    pub volume_label: &'static str,
     /// Tooltip for mute/unmute speaker toggle.
     pub tip_mute_toggle: &'static str,
-    /// Sound profile group heading: built-in real recordings.
+    /// Sound profile group heading: built-in packs.
     pub group_bundled: &'static str,
     /// Sound profile group heading: user imported packs.
     pub group_custom: &'static str,
-    /// Empty hint under Imported Packs when none exist.
-    pub empty_custom_hint: &'static str,
-    /// Subtitle shown for built-in CC BY 4.0 real recordings.
-    pub bundled_pack_subtitle: &'static str,
     /// Fallback subtitle for custom packs without an author field.
     pub custom_pack_fallback: &'static str,
     /// Tooltip for row preview button.
@@ -83,10 +75,14 @@ pub struct Strings {
     pub tip_remove: &'static str,
     /// Tooltip for pop-out button.
     pub tip_popout: &'static str,
-    /// Library tab dropzone title.
-    pub library_drop_title: &'static str,
-    /// Library tab dropzone subtitle.
-    pub library_drop_sub: &'static str,
+    /// Delete confirmation dialog body.
+    pub remove_dialog_desc: &'static str,
+    /// Dialog cancel button.
+    pub btn_cancel: &'static str,
+    /// Dialog delete confirmation button.
+    pub btn_delete: &'static str,
+    /// Library tab import card title.
+    pub library_import_title: &'static str,
     /// Drop-zone overlay hint during active drag hover.
     pub drop_hint: &'static str,
     /// Import folder button.
@@ -99,14 +95,12 @@ pub struct Strings {
     pub dialog_zip_title: &'static str,
     /// Scan `~/Downloads` button.
     pub btn_scan_downloads: &'static str,
-    /// Empty notice in Downloads card.
+    /// Notice when no packs were detected in `~/Downloads`.
     pub no_downloads_found: &'static str,
     /// Sound Hub card title.
     pub hub_title: &'static str,
     /// Browse all button in Sound Hub card.
     pub btn_browse_all: &'static str,
-    /// Sound Hub card description.
-    pub hub_desc: &'static str,
     /// Badge shown when a community pick is already installed.
     pub badge_installed: &'static str,
     /// Button to open official Mechvibes page for a pack.
@@ -119,6 +113,8 @@ pub struct Strings {
     pub folder_sub: &'static str,
     /// One-click import button label.
     pub btn_import: &'static str,
+    /// Settings section: General.
+    pub section_general: &'static str,
     /// Settings section: Audio & Feel.
     pub section_audio: &'static str,
     /// Spatial stereo panning switch label.
@@ -137,8 +133,6 @@ pub struct Strings {
     pub key_heatmap: &'static str,
     /// Button to reset session stats and heatmap.
     pub btn_reset_stats: &'static str,
-    /// Settings section: General.
-    pub section_general: &'static str,
     /// Appearance selector label.
     pub appearance_label: &'static str,
     /// Appearance option: Follow system.
@@ -161,14 +155,10 @@ pub struct Strings {
     pub login_app_only: &'static str,
     /// Notice asking the user to approve Tact under Login Items.
     pub login_approve_notice: &'static str,
-    /// Settings section: About & Licenses.
+    /// Settings section: About.
     pub section_about: &'static str,
-    /// Privacy note in About card.
-    pub about_privacy: &'static str,
-    /// License / audio attribution note in About card.
+    /// Audio attribution note in About card.
     pub about_credits: &'static str,
-    /// Footer privacy & CC BY 4.0 attribution line.
-    pub footer_note: &'static str,
     /// Quit button label.
     pub btn_quit: &'static str,
     /// Tray menu: Open Control Panel.
@@ -188,6 +178,65 @@ impl Strings {
         match lang {
             UiLang::En => &EN,
             UiLang::Zh => &ZH,
+        }
+    }
+
+    /// Concise tactile feel tag for a built-in pack.
+    #[must_use]
+    pub fn bundled_feel(&self, pack_id: &str) -> &'static str {
+        match pack_id {
+            "eg-oreo" => {
+                if self.is_zh {
+                    "清脆段落"
+                } else {
+                    "Crisp tactile"
+                }
+            }
+            "eg-crystal-purple" => {
+                if self.is_zh {
+                    "柔润段落"
+                } else {
+                    "Smooth tactile"
+                }
+            }
+            "topre-purple-hybrid-pbt" => {
+                if self.is_zh {
+                    "静电容闷响"
+                } else {
+                    "Deep capacitive"
+                }
+            }
+            "cherrymx-brown-pbt" => {
+                if self.is_zh {
+                    "经典茶轴"
+                } else {
+                    "Classic tactile"
+                }
+            }
+            "cherrymx-blue-pbt" => {
+                if self.is_zh {
+                    "清脆青轴"
+                } else {
+                    "Crisp clicky"
+                }
+            }
+            _ => {
+                if self.is_zh {
+                    "机械轴"
+                } else {
+                    "Mechanical"
+                }
+            }
+        }
+    }
+
+    /// Title for the delete confirmation modal dialog.
+    #[must_use]
+    pub fn remove_dialog_title(&self, name: &str) -> String {
+        if self.is_zh {
+            format!("删除「{name}」？")
+        } else {
+            format!("Remove \"{name}\"?")
         }
     }
 
@@ -215,7 +264,7 @@ impl Strings {
     #[must_use]
     pub fn removed_notice(&self, id: &str) -> String {
         if self.is_zh {
-            format!("已移除「{id}」")
+            format!("已删除「{id}」")
         } else {
             format!("Removed \"{id}\"")
         }
@@ -225,9 +274,9 @@ impl Strings {
     #[must_use]
     pub fn found_downloads_notice(&self, count: usize) -> String {
         if self.is_zh {
-            format!("在 ~/Downloads 发现 {count} 个可导入音效包")
+            format!("发现 {count} 个可导入音效包")
         } else {
-            format!("Found {count} pack(s) ready in ~/Downloads")
+            format!("Found {count} pack(s) ready to import")
         }
     }
 
@@ -252,7 +301,7 @@ pub const EN: Strings = Strings {
     badge_active: "Active",
     badge_muted: "Muted",
     perm_title: "Input Monitoring required",
-    perm_body: "Grant Input Monitoring (or Accessibility) so Tact can hear global keystrokes. Tact only reads physical keycodes, never typed text or passwords.",
+    perm_body: "Grant Input Monitoring or Accessibility access to hear global keystrokes.",
     btn_input_monitoring: "Input Monitoring",
     btn_accessibility: "Accessibility",
     btn_reveal_app: "Reveal App",
@@ -260,35 +309,33 @@ pub const EN: Strings = Strings {
     stat_keys: "Keys",
     stat_wpm: "WPM",
     stat_peak: "Peak",
-    tip_keyboard: "Tap any key",
-    volume_label: "Volume",
     tip_mute_toggle: "Toggle mute",
-    group_bundled: "Built-in · CC BY 4.0",
-    group_custom: "Imported Packs",
-    empty_custom_hint: "Import community packs from the Library tab",
-    bundled_pack_subtitle: "Real recording · CC BY 4.0",
+    group_bundled: "Built-in",
+    group_custom: "Imported",
     custom_pack_fallback: "Mechvibes pack",
     tip_preview: "Preview sound",
     tip_remove: "Remove pack",
     tip_popout: "Open control panel",
-    library_drop_title: "Drop Mechvibes folder or .zip here",
-    library_drop_sub: "Supports V1 & V2 single or multi-sample packs",
-    drop_hint: "Release to import Mechvibes folder or .zip",
+    remove_dialog_desc: "This deletes the imported sound pack from Tact. You can import it again anytime.",
+    btn_cancel: "Cancel",
+    btn_delete: "Remove",
+    library_import_title: "Import Local Pack",
+    drop_hint: "Release to import Mechvibes pack",
     btn_import_folder: "Import Folder",
     btn_import_zip: "Import .zip",
     dialog_folder_title: "Select Mechvibes Pack Folder",
     dialog_zip_title: "Select Mechvibes .zip Archive",
     btn_scan_downloads: "Scan Downloads",
     no_downloads_found: "No Mechvibes packs found in ~/Downloads",
-    hub_title: "Mechvibes Community Packs",
+    hub_title: "Mechvibes Community",
     btn_browse_all: "Browse All",
-    hub_desc: "Opens official Mechvibes Hub in browser. Download a .zip, then click Scan Downloads or drop it here.",
     badge_installed: "Installed",
     btn_get: "Get",
     ready_in_downloads: "Ready in ~/Downloads",
     archive_sub: ".zip archive",
     folder_sub: "Pack folder",
     btn_import: "Import",
+    section_general: "General",
     section_audio: "Audio & Feel",
     spatial_panning: "Spatial Panning",
     stereo_width: "Stereo Width",
@@ -298,22 +345,19 @@ pub const EN: Strings = Strings {
     section_visuals: "Keyboard & Stats",
     key_heatmap: "Key Heatmap",
     btn_reset_stats: "Reset",
-    section_general: "General",
     appearance_label: "Appearance",
-    theme_system: "Auto",
+    theme_system: "System",
     theme_light: "Light",
     theme_dark: "Dark",
     language_label: "Language",
-    lang_auto: "Auto",
-    lang_zh: "中文",
-    lang_en: "EN",
+    lang_auto: "System",
+    lang_zh: "简体中文",
+    lang_en: "English",
     launch_at_login: "Launch at Login",
     login_app_only: "Tact.app only",
     login_approve_notice: "Approve Tact in System Settings -> Login Items",
-    section_about: "About & Licenses",
-    about_privacy: "100% local · Reads physical keycodes only, never typed text.",
-    about_credits: "Bundled recordings: Mechvibes (CC BY 4.0)",
-    footer_note: "Local only · Zero telemetry",
+    section_about: "About",
+    about_credits: "Built-in sounds: Mechvibes (CC BY 4.0)",
     btn_quit: "Quit",
     tray_open_panel: "Open Control Panel",
     tray_toggle_mute: "Toggle Mute",
@@ -331,7 +375,7 @@ pub const ZH: Strings = Strings {
     badge_active: "运行中",
     badge_muted: "已静音",
     perm_title: "需要输入监控权限",
-    perm_body: "请授予「输入监控」（或「辅助功能」）权限以便全局监听击键。Tact 仅读取物理键码，绝不读取或记录任何输入字符与密码。",
+    perm_body: "请授予「输入监控」或「辅助功能」权限以监听全局按键。",
     btn_input_monitoring: "输入监控",
     btn_accessibility: "辅助功能",
     btn_reveal_app: "在访达中显示",
@@ -339,35 +383,33 @@ pub const ZH: Strings = Strings {
     stat_keys: "击键",
     stat_wpm: "速度",
     stat_peak: "峰值",
-    tip_keyboard: "点击键位试听",
-    volume_label: "主音量",
     tip_mute_toggle: "点击静音 / 恢复",
-    group_bundled: "内置开源实录 · CC BY 4.0",
-    group_custom: "已导入音效包",
-    empty_custom_hint: "可在「音效库」标签导入 Mechvibes 社区包",
-    bundled_pack_subtitle: "开源实录 · CC BY 4.0",
+    group_bundled: "内置音色",
+    group_custom: "已导入",
     custom_pack_fallback: "Mechvibes 音效包",
     tip_preview: "试听节奏",
     tip_remove: "移除音效包",
-    tip_popout: "打开独立控制面板",
-    library_drop_title: "拖入 Mechvibes 文件夹或 .zip",
-    library_drop_sub: "支持 V1 / V2 单音频与多音频音效包",
-    drop_hint: "松开即可导入 Mechvibes 文件夹或 .zip",
+    tip_popout: "打开独立窗口",
+    remove_dialog_desc: "将从本地移除该音效包，之后可随时重新导入。",
+    btn_cancel: "取消",
+    btn_delete: "删除",
+    library_import_title: "导入本地音效包",
+    drop_hint: "松开即可导入 Mechvibes 音效包",
     btn_import_folder: "导入文件夹",
     btn_import_zip: "导入 .zip",
     dialog_folder_title: "选择 Mechvibes 音效包文件夹",
     dialog_zip_title: "选择 Mechvibes .zip 压缩包",
-    btn_scan_downloads: "扫描下载目录",
+    btn_scan_downloads: "扫描下载",
     no_downloads_found: "在 ~/Downloads 中未发现 Mechvibes 音效包",
-    hub_title: "Mechvibes 社区推荐音效",
+    hub_title: "Mechvibes 社区",
     btn_browse_all: "浏览全部",
-    hub_desc: "将在浏览器打开 Mechvibes 官方社区页。下载 .zip 后点「扫描下载目录」或直接拖入窗口即可。",
     badge_installed: "已安装",
     btn_get: "获取",
-    ready_in_downloads: "在 ~/Downloads 检测到",
+    ready_in_downloads: "下载目录待导入",
     archive_sub: ".zip 压缩包",
     folder_sub: "音效包文件夹",
-    btn_import: "一键导入",
+    btn_import: "导入",
+    section_general: "通用",
     section_audio: "听感与声场",
     spatial_panning: "空间左右声像",
     stereo_width: "声场宽度",
@@ -377,22 +419,19 @@ pub const ZH: Strings = Strings {
     section_visuals: "键盘与统计",
     key_heatmap: "按键热力图",
     btn_reset_stats: "清零",
-    section_general: "通用设置",
     appearance_label: "界面外观",
-    theme_system: "跟随",
+    theme_system: "自动",
     theme_light: "浅色",
     theme_dark: "深色",
     language_label: "界面语言",
-    lang_auto: "自动",
-    lang_zh: "中文",
-    lang_en: "EN",
+    lang_auto: "跟随系统",
+    lang_zh: "简体中文",
+    lang_en: "English",
     launch_at_login: "开机自启动",
     login_app_only: "仅 Tact.app 可用",
     login_approve_notice: "请在系统设置 -> 登录项中批准 Tact",
-    section_about: "关于与许可",
-    about_privacy: "纯本地运行 · 仅读取物理键码，绝不采集输入文本。",
-    about_credits: "内置实录来源：Mechvibes (CC BY 4.0)",
-    footer_note: "纯本地运行 · 零网络遥测",
+    section_about: "关于",
+    about_credits: "内置音色：Mechvibes (CC BY 4.0)",
     btn_quit: "退出",
     tray_open_panel: "打开控制面板",
     tray_toggle_mute: "切换静音",
