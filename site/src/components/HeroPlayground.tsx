@@ -1,15 +1,5 @@
 "use client";
 
-import {
-  FlameIcon,
-  HeadphonesIcon,
-  KeyboardIcon,
-  PlayIcon,
-  SparklesIcon,
-  Volume2Icon,
-  VolumeXIcon,
-  WavesIcon,
-} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BundledPackId, SiteContent } from "@/lib/content";
 import { panningForCode, soundEngine } from "@/lib/soundEngine";
@@ -17,112 +7,241 @@ import { panningForCode, soundEngine } from "@/lib/soundEngine";
 interface KeyDef {
   code: string;
   label: string;
-  span: number; // grid span out of 64 (1u = 4)
-  accent?: boolean;
+  span: number; // 1u = 4 grid units; every row sums to 64
+  role?: "alpha" | "mod" | "accent";
+  isSpace?: boolean;
   homing?: boolean;
 }
 
 const KEYBOARD_ROWS: KeyDef[][] = [
   [
-    { code: "Escape", label: "ESC", span: 4, accent: true },
-    { code: "Digit1", label: "1", span: 4 },
-    { code: "Digit2", label: "2", span: 4 },
-    { code: "Digit3", label: "3", span: 4 },
-    { code: "Digit4", label: "4", span: 4 },
-    { code: "Digit5", label: "5", span: 4 },
-    { code: "Digit6", label: "6", span: 4 },
-    { code: "Digit7", label: "7", span: 4 },
-    { code: "Digit8", label: "8", span: 4 },
-    { code: "Digit9", label: "9", span: 4 },
-    { code: "Digit0", label: "0", span: 4 },
-    { code: "Minus", label: "-", span: 4 },
-    { code: "Equal", label: "=", span: 4 },
-    { code: "Backspace", label: "⌫", span: 8, accent: true },
-    { code: "Delete", label: "DEL", span: 4, accent: true },
+    { code: "Escape", label: "ESC", span: 4, role: "accent" },
+    { code: "Digit1", label: "1", span: 4, role: "alpha" },
+    { code: "Digit2", label: "2", span: 4, role: "alpha" },
+    { code: "Digit3", label: "3", span: 4, role: "alpha" },
+    { code: "Digit4", label: "4", span: 4, role: "alpha" },
+    { code: "Digit5", label: "5", span: 4, role: "alpha" },
+    { code: "Digit6", label: "6", span: 4, role: "alpha" },
+    { code: "Digit7", label: "7", span: 4, role: "alpha" },
+    { code: "Digit8", label: "8", span: 4, role: "alpha" },
+    { code: "Digit9", label: "9", span: 4, role: "alpha" },
+    { code: "Digit0", label: "0", span: 4, role: "alpha" },
+    { code: "Minus", label: "-", span: 4, role: "alpha" },
+    { code: "Equal", label: "=", span: 4, role: "alpha" },
+    { code: "Backspace", label: "⌫", span: 8, role: "mod" },
+    { code: "Delete", label: "Del", span: 4, role: "mod" },
   ],
   [
-    { code: "Tab", label: "TAB", span: 6, accent: true },
-    { code: "KeyQ", label: "Q", span: 4 },
-    { code: "KeyW", label: "W", span: 4 },
-    { code: "KeyE", label: "E", span: 4 },
-    { code: "KeyR", label: "R", span: 4 },
-    { code: "KeyT", label: "T", span: 4 },
-    { code: "KeyY", label: "Y", span: 4 },
-    { code: "KeyU", label: "U", span: 4 },
-    { code: "KeyI", label: "I", span: 4 },
-    { code: "KeyO", label: "O", span: 4 },
-    { code: "KeyP", label: "P", span: 4 },
-    { code: "BracketLeft", label: "[", span: 4 },
-    { code: "BracketRight", label: "]", span: 4 },
-    { code: "Backslash", label: "\\", span: 6 },
-    { code: "PageUp", label: "PG↑", span: 4, accent: true },
+    { code: "Tab", label: "Tab", span: 6, role: "mod" },
+    { code: "KeyQ", label: "Q", span: 4, role: "alpha" },
+    { code: "KeyW", label: "W", span: 4, role: "alpha" },
+    { code: "KeyE", label: "E", span: 4, role: "alpha" },
+    { code: "KeyR", label: "R", span: 4, role: "alpha" },
+    { code: "KeyT", label: "T", span: 4, role: "alpha" },
+    { code: "KeyY", label: "Y", span: 4, role: "alpha" },
+    { code: "KeyU", label: "U", span: 4, role: "alpha" },
+    { code: "KeyI", label: "I", span: 4, role: "alpha" },
+    { code: "KeyO", label: "O", span: 4, role: "alpha" },
+    { code: "KeyP", label: "P", span: 4, role: "alpha" },
+    { code: "BracketLeft", label: "[", span: 4, role: "alpha" },
+    { code: "BracketRight", label: "]", span: 4, role: "alpha" },
+    { code: "Backslash", label: "\\", span: 6, role: "mod" },
+    { code: "PageUp", label: "PgUp", span: 4, role: "mod" },
   ],
   [
-    { code: "CapsLock", label: "CAPS", span: 7, accent: true },
-    { code: "KeyA", label: "A", span: 4 },
-    { code: "KeyS", label: "S", span: 4 },
-    { code: "KeyD", label: "D", span: 4 },
-    { code: "KeyF", label: "F", span: 4, homing: true },
-    { code: "KeyG", label: "G", span: 4 },
-    { code: "KeyH", label: "H", span: 4 },
-    { code: "KeyJ", label: "J", span: 4, homing: true },
-    { code: "KeyK", label: "K", span: 4 },
-    { code: "KeyL", label: "L", span: 4 },
-    { code: "Semicolon", label: ";", span: 4 },
-    { code: "Quote", label: "'", span: 4 },
-    { code: "Enter", label: "RETURN", span: 9, accent: true },
-    { code: "PageDown", label: "PG↓", span: 4, accent: true },
+    { code: "CapsLock", label: "Caps", span: 7, role: "mod" },
+    { code: "KeyA", label: "A", span: 4, role: "alpha" },
+    { code: "KeyS", label: "S", span: 4, role: "alpha" },
+    { code: "KeyD", label: "D", span: 4, role: "alpha" },
+    { code: "KeyF", label: "F", span: 4, role: "alpha", homing: true },
+    { code: "KeyG", label: "G", span: 4, role: "alpha" },
+    { code: "KeyH", label: "H", span: 4, role: "alpha" },
+    { code: "KeyJ", label: "J", span: 4, role: "alpha", homing: true },
+    { code: "KeyK", label: "K", span: 4, role: "alpha" },
+    { code: "KeyL", label: "L", span: 4, role: "alpha" },
+    { code: "Semicolon", label: ";", span: 4, role: "alpha" },
+    { code: "Quote", label: "'", span: 4, role: "alpha" },
+    { code: "Enter", label: "↵", span: 9, role: "accent" },
+    { code: "PageDown", label: "PgDn", span: 4, role: "mod" },
   ],
   [
-    { code: "ShiftLeft", label: "SHIFT", span: 9, accent: true },
-    { code: "KeyZ", label: "Z", span: 4 },
-    { code: "KeyX", label: "X", span: 4 },
-    { code: "KeyC", label: "C", span: 4 },
-    { code: "KeyV", label: "V", span: 4 },
-    { code: "KeyB", label: "B", span: 4 },
-    { code: "KeyN", label: "N", span: 4 },
-    { code: "KeyM", label: "M", span: 4 },
-    { code: "Comma", label: ",", span: 4 },
-    { code: "Period", label: ".", span: 4 },
-    { code: "Slash", label: "/", span: 4 },
-    { code: "ShiftRight", label: "SHIFT", span: 7, accent: true },
-    { code: "ArrowUp", label: "↑", span: 4, accent: true },
-    { code: "End", label: "END", span: 4, accent: true },
+    { code: "ShiftLeft", label: "Shift", span: 9, role: "mod" },
+    { code: "KeyZ", label: "Z", span: 4, role: "alpha" },
+    { code: "KeyX", label: "X", span: 4, role: "alpha" },
+    { code: "KeyC", label: "C", span: 4, role: "alpha" },
+    { code: "KeyV", label: "V", span: 4, role: "alpha" },
+    { code: "KeyB", label: "B", span: 4, role: "alpha" },
+    { code: "KeyN", label: "N", span: 4, role: "alpha" },
+    { code: "KeyM", label: "M", span: 4, role: "alpha" },
+    { code: "Comma", label: ",", span: 4, role: "alpha" },
+    { code: "Period", label: ".", span: 4, role: "alpha" },
+    { code: "Slash", label: "/", span: 4, role: "alpha" },
+    { code: "ShiftRight", label: "Shift", span: 7, role: "mod" },
+    { code: "ArrowUp", label: "↑", span: 4, role: "mod" },
+    { code: "End", label: "End", span: 4, role: "mod" },
   ],
   [
-    { code: "ControlLeft", label: "⌃", span: 5, accent: true },
-    { code: "AltLeft", label: "⌥", span: 5, accent: true },
-    { code: "MetaLeft", label: "⌘", span: 5, accent: true },
-    { code: "Space", label: "", span: 25, homing: true },
-    { code: "MetaRight", label: "⌘", span: 4, accent: true },
-    { code: "AltRight", label: "⌥", span: 4, accent: true },
-    { code: "Home", label: "HOME", span: 4, accent: true },
-    { code: "ArrowLeft", label: "←", span: 4, accent: true },
-    { code: "ArrowDown", label: "↓", span: 4, accent: true },
-    { code: "ArrowRight", label: "→", span: 4, accent: true },
+    { code: "ControlLeft", label: "⌃", span: 5, role: "mod" },
+    { code: "AltLeft", label: "⌥", span: 5, role: "mod" },
+    { code: "MetaLeft", label: "⌘", span: 5, role: "mod" },
+    { code: "Space", label: "", span: 25, role: "alpha", isSpace: true },
+    { code: "MetaRight", label: "⌘", span: 4, role: "mod" },
+    { code: "Fn", label: "Fn", span: 4, role: "mod" },
+    { code: "ControlRight", label: "⌃", span: 4, role: "mod" },
+    { code: "ArrowLeft", label: "←", span: 4, role: "mod" },
+    { code: "ArrowDown", label: "↓", span: 4, role: "mod" },
+    { code: "ArrowRight", label: "→", span: 4, role: "mod" },
   ],
 ];
 
-const DEMO_SEQUENCE: { code: string; delayAfterMs: number; holdMs: number }[] = [
-  { code: "ShiftLeft", delayAfterMs: 35, holdMs: 140 },
-  { code: "KeyT", delayAfterMs: 95, holdMs: 45 },
-  { code: "KeyA", delayAfterMs: 80, holdMs: 45 },
-  { code: "KeyC", delayAfterMs: 85, holdMs: 42 },
-  { code: "KeyT", delayAfterMs: 90, holdMs: 44 },
-  { code: "Space", delayAfterMs: 105, holdMs: 48 },
-  { code: "KeyF", delayAfterMs: 85, holdMs: 42 },
-  { code: "KeyE", delayAfterMs: 75, holdMs: 42 },
-  { code: "KeyE", delayAfterMs: 80, holdMs: 40 },
-  { code: "KeyL", delayAfterMs: 78, holdMs: 42 },
-  { code: "KeyS", delayAfterMs: 95, holdMs: 42 },
-  { code: "Space", delayAfterMs: 110, holdMs: 48 },
-  { code: "KeyL", delayAfterMs: 80, holdMs: 42 },
-  { code: "KeyI", delayAfterMs: 75, holdMs: 40 },
-  { code: "KeyG", delayAfterMs: 82, holdMs: 42 },
-  { code: "KeyH", delayAfterMs: 76, holdMs: 40 },
-  { code: "KeyT", delayAfterMs: 105, holdMs: 44 },
-  { code: "Period", delayAfterMs: 115, holdMs: 45 },
-  { code: "Enter", delayAfterMs: 0, holdMs: 55 },
+interface KeyStyle {
+  top: string;
+  skirt: string;
+  text: string;
+  dishHighlight: string;
+}
+
+interface KeycapSet {
+  alpha: KeyStyle;
+  mod: KeyStyle;
+  accent: KeyStyle;
+  heatRgb: string;
+  swatch: [string, string];
+}
+
+const KEYCAP_SETS: Record<BundledPackId, KeycapSet> = {
+  "eg-oreo": {
+    alpha: {
+      top: "#ECEAE4",
+      skirt: "#C7C3B9",
+      text: "#1B1C20",
+      dishHighlight: "rgba(255,255,255,0.65)",
+    },
+    mod: {
+      top: "#2A2D34",
+      skirt: "#1A1C21",
+      text: "#CFD3DC",
+      dishHighlight: "rgba(255,255,255,0.10)",
+    },
+    accent: {
+      top: "#D85525",
+      skirt: "#9C3A16",
+      text: "#FFF9F6",
+      dishHighlight: "rgba(255,255,255,0.28)",
+    },
+    heatRgb: "216, 85, 37",
+    swatch: ["#ECEAE4", "#D85525"],
+  },
+  "eg-crystal-purple": {
+    alpha: {
+      top: "#E6E5EB",
+      skirt: "#C2C0CC",
+      text: "#201F28",
+      dishHighlight: "rgba(255,255,255,0.62)",
+    },
+    mod: {
+      top: "#312E3C",
+      skirt: "#1E1C26",
+      text: "#D2CEE0",
+      dishHighlight: "rgba(255,255,255,0.10)",
+    },
+    accent: {
+      top: "#7A5FA4",
+      skirt: "#533E73",
+      text: "#FAF8FF",
+      dishHighlight: "rgba(255,255,255,0.24)",
+    },
+    heatRgb: "122, 95, 164",
+    swatch: ["#E6E5EB", "#7A5FA4"],
+  },
+  "topre-purple-hybrid-pbt": {
+    alpha: {
+      top: "#D9D5CA",
+      skirt: "#B4AFA2",
+      text: "#24231F",
+      dishHighlight: "rgba(255,255,255,0.50)",
+    },
+    mod: {
+      top: "#868278",
+      skirt: "#605D55",
+      text: "#F5F3EE",
+      dishHighlight: "rgba(255,255,255,0.18)",
+    },
+    accent: {
+      top: "#3E434F",
+      skirt: "#272A33",
+      text: "#F2F4F8",
+      dishHighlight: "rgba(255,255,255,0.14)",
+    },
+    heatRgb: "168, 128, 72",
+    swatch: ["#D9D5CA", "#868278"],
+  },
+  "cherrymx-brown-pbt": {
+    alpha: {
+      top: "#373940",
+      skirt: "#23252A",
+      text: "#E5E7EB",
+      dishHighlight: "rgba(255,255,255,0.11)",
+    },
+    mod: {
+      top: "#23252A",
+      skirt: "#15161A",
+      text: "#9CA3AF",
+      dishHighlight: "rgba(255,255,255,0.08)",
+    },
+    accent: {
+      top: "#B85D3B",
+      skirt: "#823F25",
+      text: "#FFF8F5",
+      dishHighlight: "rgba(255,255,255,0.24)",
+    },
+    heatRgb: "184, 93, 59",
+    swatch: ["#373940", "#B85D3B"],
+  },
+  "cherrymx-blue-pbt": {
+    alpha: {
+      top: "#DFE4EA",
+      skirt: "#B8C0CB",
+      text: "#1B232E",
+      dishHighlight: "rgba(255,255,255,0.60)",
+    },
+    mod: {
+      top: "#283344",
+      skirt: "#19212D",
+      text: "#CFD7E3",
+      dishHighlight: "rgba(255,255,255,0.11)",
+    },
+    accent: {
+      top: "#3A6B9F",
+      skirt: "#25496F",
+      text: "#F4F8FC",
+      dishHighlight: "rgba(255,255,255,0.25)",
+    },
+    heatRgb: "58, 107, 159",
+    swatch: ["#DFE4EA", "#3A6B9F"],
+  },
+};
+
+const DEMO_SEQUENCE: { code: string; delayAfterMs: number; holdMs?: number }[] = [
+  { code: "ShiftLeft", delayAfterMs: 45, holdMs: 140 },
+  { code: "KeyT", delayAfterMs: 85 },
+  { code: "KeyA", delayAfterMs: 75 },
+  { code: "KeyC", delayAfterMs: 85 },
+  { code: "KeyT", delayAfterMs: 100 },
+  { code: "Space", delayAfterMs: 120 },
+  { code: "KeyF", delayAfterMs: 80 },
+  { code: "KeyE", delayAfterMs: 75 },
+  { code: "KeyE", delayAfterMs: 70 },
+  { code: "KeyL", delayAfterMs: 80 },
+  { code: "KeyS", delayAfterMs: 95 },
+  { code: "Space", delayAfterMs: 115 },
+  { code: "KeyL", delayAfterMs: 75 },
+  { code: "KeyI", delayAfterMs: 70 },
+  { code: "KeyG", delayAfterMs: 80 },
+  { code: "KeyH", delayAfterMs: 70 },
+  { code: "KeyT", delayAfterMs: 85 },
+  { code: "Period", delayAfterMs: 140 },
+  { code: "Enter", delayAfterMs: 280 },
 ];
 
 interface HeroPlaygroundProps {
@@ -135,93 +254,128 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
   const [volume, setVolume] = useState(0.75);
   const [spatialPanning, setSpatialPanning] = useState(true);
   const [keyUpEnabled, setKeyUpEnabled] = useState(true);
-  const [showHeatmap, setShowHeatmap] = useState(true);
-  const [popoverOpen, setPopoverOpen] = useState(true);
-  const [demoRunning, setDemoRunning] = useState(false);
+  const [heatmapEnabled, setHeatmapEnabled] = useState(true);
 
-  const [pressedCodes, setPressedCodes] = useState<Set<string>>(() => new Set());
-  const [keyCounts, setKeyCounts] = useState<Record<string, number>>({});
-  const [totalKeys, setTotalKeys] = useState(0);
-  const [wpm, setWpm] = useState(0);
+  const [activeKeys, setActiveKeys] = useState<Set<string>>(new Set());
+  const [heatmap, setHeatmap] = useState<Record<string, number>>({});
   const [lastPan, setLastPan] = useState(0);
-  const [lastKeyLabel, setLastKeyLabel] = useState<string>("—");
+  const [lastCode, setLastCode] = useState<string>("Space");
+  const [keystrokeCount, setKeystrokeCount] = useState(0);
+  const [wpm, setWpm] = useState(0);
+  const [isDemoPlaying, setIsDemoPlaying] = useState(false);
 
-  const recentDownsRef = useRef<number[]>([]);
-  const demoCancelRef = useRef<boolean>(false);
+  const pressTimestamps = useRef<number[]>([]);
+  const demoTimers = useRef<number[]>([]);
 
-  const stateRef = useRef({
-    enabled,
-    packId,
-    volume,
-    spatialPanning,
-    keyUpEnabled,
-  });
-  stateRef.current = { enabled, packId, volume, spatialPanning, keyUpEnabled };
+  const keycapSet = KEYCAP_SETS[packId];
+  const activePack = useMemo(
+    () => content.packs.find((p) => p.id === packId) ?? content.packs[0],
+    [content.packs, packId],
+  );
 
   useEffect(() => {
     void soundEngine.preload(packId);
   }, [packId]);
 
-  const maxCount = useMemo(() => {
-    let m = 0;
-    for (const v of Object.values(keyCounts)) {
-      if (v > m) m = v;
-    }
-    return m;
-  }, [keyCounts]);
-
-  const triggerStroke = useCallback(
-    (code: string, action: "down" | "up", isRepeat = false) => {
-      const normalized = code === "Backquote" ? "Escape" : code === "ControlRight" ? "ControlLeft" : code;
-
-      setPressedCodes((prev) => {
+  const recordKeyPress = useCallback(
+    (code: string, isRepeat = false) => {
+      const pan = spatialPanning ? panningForCode(code) : 0;
+      setActiveKeys((prev) => {
         const next = new Set(prev);
-        if (action === "down") next.add(normalized);
-        else next.delete(normalized);
+        next.add(code);
         return next;
       });
+      setLastPan(pan);
+      setLastCode(code);
 
-      if (action === "down") {
-        setLastPan(panningForCode(normalized));
-        setLastKeyLabel(normalized.replace(/^Key/, "").replace(/^Digit/, ""));
-        if (!isRepeat) {
-          setTotalKeys((n) => n + 1);
-          setKeyCounts((prev) => ({ ...prev, [normalized]: (prev[normalized] ?? 0) + 1 }));
-        }
+      if (!isRepeat) {
         const now = performance.now();
-        recentDownsRef.current.push(now);
-        recentDownsRef.current = recentDownsRef.current.filter((t) => now - t <= 10_000);
-        setWpm(Math.round((recentDownsRef.current.length * 6) / 5));
+        const recent = pressTimestamps.current.filter((t) => now - t <= 8000);
+        recent.push(now);
+        pressTimestamps.current = recent;
+        setKeystrokeCount((c) => c + 1);
+        setHeatmap((prev) => ({ ...prev, [code]: (prev[code] ?? 0) + 1 }));
+        if (recent.length >= 2) {
+          const spanSec = Math.max(0.8, (now - recent[0]) / 1000);
+          setWpm(Math.min(240, Math.round((recent.length / 5 / spanSec) * 60)));
+        }
       }
 
-      const cur = stateRef.current;
-      if (!cur.enabled) return;
-
-      void soundEngine.playKey(normalized, action, {
-        packId: cur.packId,
-        volume: cur.volume,
-        releaseVolume: cur.keyUpEnabled ? 0.75 : 0.0,
-        spatialPanning: cur.spatialPanning,
-        isRepeat,
-      });
+      if (enabled) {
+        void soundEngine.playKey(code, "down", {
+          packId,
+          volume,
+          releaseVolume: keyUpEnabled ? 0.72 : 0,
+          spatialPanning,
+          isRepeat,
+        });
+      }
     },
-    [],
+    [enabled, keyUpEnabled, packId, spatialPanning, volume],
   );
 
+  const recordKeyRelease = useCallback(
+    (code: string) => {
+      setActiveKeys((prev) => {
+        if (!prev.has(code)) return prev;
+        const next = new Set(prev);
+        next.delete(code);
+        return next;
+      });
+      if (enabled && keyUpEnabled) {
+        void soundEngine.playKey(code, "up", {
+          packId,
+          volume,
+          releaseVolume: 0.72,
+          spatialPanning,
+        });
+      }
+    },
+    [enabled, keyUpEnabled, packId, spatialPanning, volume],
+  );
+
+  // Decay WPM to 0 when typing pauses
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const now = performance.now();
+      const recent = pressTimestamps.current.filter((t) => now - t <= 4500);
+      if (recent.length === 0 && wpm !== 0) {
+        setWpm(0);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [wpm]);
+
+  // Global keyboard listener when page focused (skips inputs/textareas & browser modifiers)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      triggerStroke(e.code, "down", e.repeat);
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.code === "Space") {
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (!activeEl || activeEl === document.body) {
+          e.preventDefault();
+        }
+      }
+      recordKeyPress(e.code, e.repeat);
     };
+
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      triggerStroke(e.code, "up", false);
+      recordKeyRelease(e.code);
     };
+
     const onBlur = () => {
-      setPressedCodes(new Set());
+      setActiveKeys(new Set());
     };
+
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
@@ -230,188 +384,236 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [triggerStroke]);
+  }, [recordKeyPress, recordKeyRelease]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      const now = performance.now();
-      const filtered = recentDownsRef.current.filter((t) => now - t <= 10_000);
-      if (filtered.length !== recentDownsRef.current.length) {
-        recentDownsRef.current = filtered;
-        setWpm(Math.round((filtered.length * 6) / 5));
-      }
-    }, 1000);
-    return () => window.clearInterval(timer);
+  const stopDemo = useCallback(() => {
+    for (const id of demoTimers.current) {
+      window.clearTimeout(id);
+    }
+    demoTimers.current = [];
+    setIsDemoPlaying(false);
+    setActiveKeys(new Set());
   }, []);
+
+  const startDemo = useCallback(() => {
+    if (isDemoPlaying) {
+      stopDemo();
+      return;
+    }
+    setIsDemoPlaying(true);
+    let elapsed = 80;
+
+    for (const step of DEMO_SEQUENCE) {
+      const downTimer = window.setTimeout(() => {
+        recordKeyPress(step.code, false);
+      }, elapsed);
+      const upTimer = window.setTimeout(() => {
+        recordKeyRelease(step.code);
+      }, elapsed + (step.holdMs ?? 68));
+      demoTimers.current.push(downTimer, upTimer);
+      elapsed += step.delayAfterMs;
+    }
+
+    const doneTimer = window.setTimeout(() => {
+      setIsDemoPlaying(false);
+    }, elapsed + 160);
+    demoTimers.current.push(doneTimer);
+  }, [isDemoPlaying, recordKeyPress, recordKeyRelease, stopDemo]);
 
   useEffect(() => {
     return () => {
-      demoCancelRef.current = true;
+      for (const id of demoTimers.current) {
+        window.clearTimeout(id);
+      }
     };
   }, []);
 
-  const runDemoTyping = async () => {
-    if (demoRunning) {
-      demoCancelRef.current = true;
-      setDemoRunning(false);
-      return;
-    }
-    demoCancelRef.current = false;
-    setDemoRunning(true);
-    for (const step of DEMO_SEQUENCE) {
-      if (demoCancelRef.current) break;
-      triggerStroke(step.code, "down", false);
-      window.setTimeout(() => {
-        triggerStroke(step.code, "up", false);
-      }, step.holdMs);
-      if (step.delayAfterMs > 0) {
-        await new Promise((r) => setTimeout(r, step.delayAfterMs));
-      }
-    }
-    setDemoRunning(false);
-  };
+  const maxHeat = useMemo(() => {
+    const vals = Object.values(heatmap);
+    return vals.length ? Math.max(...vals, 1) : 1;
+  }, [heatmap]);
 
-  const selectPack = (id: BundledPackId) => {
+  const handlePackSelect = (id: BundledPackId, audition = false) => {
     setPackId(id);
-    if (enabled) {
-      void soundEngine.playKey("KeyK", "down", {
-        packId: id,
-        volume,
-        releaseVolume: keyUpEnabled ? 0.75 : 0.0,
-        spatialPanning,
-      });
+    if (audition) {
+      void soundEngine.playCadence(id, volume, spatialPanning);
+    } else {
+      void soundEngine.preload(id);
     }
   };
-
-  const panPct = Math.round(((lastPan / 0.25 + 1) / 2) * 100);
 
   return (
-    <div id="playground" className="relative mx-auto max-w-[1160px]">
-      {/* Warm Raycast-style radial hardware spotlight behind the stage */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 left-1/2 h-[380px] w-[760px] -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(245,158,11,0.16)_0%,rgba(217,119,6,0.06)_42%,transparent_72%)] blur-2xl"
-      />
+    <div id="playground" className="mx-auto max-w-[1120px]">
+      {/* Quiet top status bar: keyboard hint + simulated macOS menu bar item */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
+        <span className="text-[12px] text-[#6B7280]">{content.typeHint}</span>
 
-      {/* Simulated macOS Desktop Window Frame */}
-      <div className="relative overflow-hidden rounded-[22px] border border-white/[0.11] bg-[#0D0F14]/95 shadow-[0_32px_90px_rgba(0,0,0,0.65)] ring-1 ring-inset ring-white/[0.04]">
-        {/* Simulated macOS Menu Bar */}
-        <div className="flex h-9 items-center justify-between border-b border-white/[0.07] bg-black/50 px-4 text-[12px] text-[#D1D5DB] backdrop-blur-md">
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-1.5">
-              <span className="size-2.5 rounded-full bg-[#FF5F57]" />
-              <span className="size-2.5 rounded-full bg-[#FEBC2E]" />
-              <span className="size-2.5 rounded-full bg-[#28C840]" />
+        <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-[#111317] px-3 py-1">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 18 14"
+            className="h-3.5 w-4 text-[#D1D5DB]"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          >
+            <rect x="1.25" y="1.5" width="15.5" height="11" rx="2.5" />
+            <line x1="4.5" y1="5" x2="6" y2="5" />
+            <line x1="8.2" y1="5" x2="9.8" y2="5" />
+            <line x1="12" y1="5" x2="13.5" y2="5" />
+            <line x1="5.5" y1="9" x2="12.5" y2="9" />
+          </svg>
+          <span className="text-[12px] font-medium text-[#F5F6F8]">Tact</span>
+          <span className="text-[11px] text-[#6B7280]">
+            {enabled ? content.menuOpenPanel : content.menuMuted}
+          </span>
+        </div>
+      </div>
+
+      {/* Main Split Desk Stage: Sculpted Matte 65% Keyboard + Native Tact Popover */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_310px] lg:items-stretch">
+        {/* Left: Matte Industrial 65% Hardware Desk Stage */}
+        <div className="flex flex-col justify-between rounded-[20px] border border-white/[0.08] bg-[#0E1014] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-5">
+          {/* Card header: active pack name · feel + monochrome Demo button */}
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate text-[13px] font-medium text-[#E5E7EB]">
+                {activePack.name}
+              </span>
+              <span className="text-[#4B5563]">·</span>
+              <span className="truncate text-[12px] text-[#6B7280]">{activePack.feel}</span>
             </div>
-            <span className="font-semibold text-white">Tact</span>
-            <span className="hidden text-[#9CA3AF] sm:inline">Sounds</span>
-            <span className="hidden text-[#9CA3AF] sm:inline">Library</span>
-          </div>
 
-          <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setPopoverOpen((v) => !v)}
-              title={content.menuOpenPanel}
-              className={`inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors ${
-                popoverOpen
-                  ? "bg-white/[0.14] text-white"
-                  : "text-[#D1D5DB] hover:bg-white/[0.08]"
-              }`}
+              onClick={startDemo}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1 text-[12px] font-medium text-[#E5E7EB] transition-colors hover:bg-white/[0.08]"
             >
-              <KeyboardIcon
-                className={`size-3.5 transition-colors ${
-                  pressedCodes.size > 0 && enabled
-                    ? "text-[#F59E0B]"
-                    : enabled
-                      ? "text-white"
-                      : "text-[#6B7280]"
-                }`}
-              />
-              {!enabled && <span className="text-[10.5px] text-[#9CA3AF]">{content.menuMuted}</span>}
+              {isDemoPlaying ? (
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 12 12"
+                  className="h-2.5 w-2.5 text-[#D1D5DB]"
+                  fill="currentColor"
+                >
+                  <rect x="2.5" y="2.5" width="7" height="7" rx="1" />
+                </svg>
+              ) : (
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 12 12"
+                  className="h-2.5 w-2.5 text-[#D1D5DB]"
+                  fill="currentColor"
+                >
+                  <path d="M3 2.2v7.6L9.5 6 3 2.2z" />
+                </svg>
+              )}
+              <span>{isDemoPlaying ? content.demoPlaying : content.demoButton}</span>
             </button>
-            <span className="font-num hidden font-mono text-[11px] text-[#9CA3AF] sm:inline">
-              00:12 AM
-            </span>
           </div>
-        </div>
 
-        {/* Main Playground Body */}
-        <div className="grid grid-cols-1 gap-5 p-4 sm:p-6 lg:grid-cols-[1fr_310px] lg:items-stretch">
-          {/* Left: Interactive 65% Vector Mechanical Keyboard */}
-          <div className="flex flex-col justify-between rounded-[16px] border border-white/[0.08] bg-[#111319] p-4 sm:p-5">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-[12px] text-[#9CA3AF]">
-                <span
-                  className={`size-2 rounded-full ${
-                    enabled ? "bg-[#10B981] shadow-[0_0_8px_#10B981]" : "bg-[#6B7280]"
-                  }`}
-                />
-                <span>{content.typeHint}</span>
-              </div>
-
-              <button
-                type="button"
-                onClick={runDemoTyping}
-                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/15 px-3 text-[12px] font-medium text-amber-300 transition-colors hover:bg-amber-500/25"
-              >
-                <SparklesIcon className="size-3.5" />
-                <span>{demoRunning ? content.demoPlaying : content.demoButton}</span>
-              </button>
-            </div>
-
-            {/* 5-row 65% ANSI Keyboard (64-column exact integer grid) */}
-            <div className="rounded-[12px] border border-white/[0.07] bg-[#090B0F] p-2.5 shadow-inner sm:p-3">
-              <div className="flex flex-col gap-1.5 select-none">
-                {KEYBOARD_ROWS.map((row, rIdx) => (
+          {/* CNC Aluminum Case */}
+          <div
+            className="rounded-[16px] border border-white/[0.1] p-[9px] sm:p-[11px]"
+            style={{
+              background: "linear-gradient(180deg, #2A2D34 0%, #1B1D22 100%)",
+              boxShadow:
+                "0 22px 44px -18px rgba(0,0,0,0.9), inset 0 1px 0 rgba(255,255,255,0.14)",
+            }}
+          >
+            {/* Recessed Switch Plate */}
+            <div className="rounded-[10px] bg-[#0A0B0E] p-[5px] shadow-[inset_0_2px_6px_rgba(0,0,0,0.95)] sm:p-[6px]">
+              <div className="flex flex-col gap-[4px]">
+                {KEYBOARD_ROWS.map((row, rowIdx) => (
                   <div
-                    key={rIdx}
-                    className="grid gap-1 sm:gap-1.5"
+                    key={rowIdx}
+                    className="grid gap-[4px]"
                     style={{ gridTemplateColumns: "repeat(64, minmax(0, 1fr))" }}
                   >
-                    {row.map((cap) => {
-                      const isPressed = pressedCodes.has(cap.code);
-                      const count = keyCounts[cap.code] ?? 0;
-                      const heat = showHeatmap && maxCount > 0 ? Math.sqrt(count / maxCount) : 0;
+                    {row.map((keyDef) => {
+                      const isPressed = activeKeys.has(keyDef.code);
+                      const heatCount = heatmap[keyDef.code] ?? 0;
+                      const heatRatio = heatmapEnabled
+                        ? Math.min(1, heatCount / Math.max(2, maxHeat))
+                        : 0;
+
+                      const role = keyDef.role ?? "alpha";
+                      const keyStyle = keycapSet[role];
 
                       return (
                         <button
-                          key={cap.code}
+                          key={keyDef.code}
                           type="button"
                           onPointerDown={(e) => {
                             e.preventDefault();
-                            triggerStroke(cap.code, "down", false);
+                            recordKeyPress(keyDef.code, false);
                           }}
-                          onPointerUp={() => triggerStroke(cap.code, "up", false)}
+                          onPointerUp={() => recordKeyRelease(keyDef.code)}
                           onPointerLeave={() => {
-                            if (pressedCodes.has(cap.code)) {
-                              triggerStroke(cap.code, "up", false);
+                            if (activeKeys.has(keyDef.code)) {
+                              recordKeyRelease(keyDef.code);
                             }
                           }}
+                          aria-label={keyDef.code}
                           style={{
-                            gridColumn: `span ${cap.span} / span ${cap.span}`,
-                            backgroundColor: isPressed
-                              ? "rgba(245, 158, 11, 0.34)"
-                              : heat > 0.04
-                                ? `rgba(245, 158, 11, ${(heat * 0.16).toFixed(3)})`
-                                : cap.accent
-                                  ? "#171A21"
-                                  : "#1D2029",
+                            gridColumn: `span ${keyDef.span} / span ${keyDef.span}`,
+                            backgroundColor: keyStyle.skirt,
+                            padding: isPressed
+                              ? "1.5px 2px 1.5px 2px"
+                              : "1.5px 2px 3.5px 2px",
+                            transform: isPressed ? "translateY(2px)" : "translateY(0px)",
+                            boxShadow: isPressed
+                              ? "0 0 0 rgba(0,0,0,0.55)"
+                              : "0 2px 0 rgba(0,0,0,0.55)",
                           }}
-                          className={`relative flex h-9 cursor-pointer flex-col items-center justify-center rounded-[5px] border font-mono text-[9px] font-medium transition-all duration-75 sm:h-11 sm:text-[10px] ${
-                            isPressed
-                              ? "translate-y-[2px] border-amber-400/80 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.3)]"
-                              : "border-white/[0.08] text-[#9CA3AF] shadow-[0_2px_0_0_rgba(0,0,0,0.65)] hover:border-white/[0.18] hover:text-white"
-                          }`}
+                          className="relative h-[38px] select-none rounded-[6px] transition-[transform,padding,box-shadow] duration-75 focus:outline-none sm:h-[42px]"
                         >
-                          <span className="leading-none">{cap.label}</span>
-                          {cap.homing && (
-                            <span
-                              className={`mt-1 h-[1.5px] rounded-full ${
-                                cap.code === "Space" ? "w-10" : "w-3"
-                              } ${isPressed ? "bg-amber-300" : "bg-white/25"}`}
-                            />
-                          )}
+                          {/* Sculpted Matte PBT Top Dish */}
+                          <span
+                            className="relative flex h-full w-full flex-col items-start justify-between overflow-hidden rounded-[4.5px] px-[5px] py-[3.5px] sm:px-[6px] sm:py-[4px]"
+                            style={{
+                              backgroundColor: keyStyle.top,
+                              color: keyStyle.text,
+                              boxShadow: `inset 0 1px 0 ${keyStyle.dishHighlight}, inset 0 -1px 2px rgba(0,0,0,0.12)`,
+                              filter: isPressed ? "brightness(0.92)" : "none",
+                            }}
+                          >
+                            {/* Flat Matte Heatmap Overlay */}
+                            {heatRatio > 0 && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0"
+                                style={{
+                                  backgroundColor: `rgba(${keycapSet.heatRgb}, ${
+                                    0.08 + heatRatio * 0.24
+                                  })`,
+                                }}
+                              />
+                            )}
+
+                            {/* Top-left Legend */}
+                            {!keyDef.isSpace && (
+                              <span
+                                className={`relative z-10 leading-none font-medium tracking-[-0.01em] ${
+                                  keyDef.label.length > 2
+                                    ? "text-[8px] sm:text-[9px]"
+                                    : "text-[9.5px] sm:text-[10.5px]"
+                                }`}
+                              >
+                                {keyDef.label}
+                              </span>
+                            )}
+
+                            {/* Subtle Homing Scoop Bar on F and J */}
+                            {keyDef.homing && (
+                              <span
+                                aria-hidden="true"
+                                className="relative z-10 mx-auto h-[1.5px] w-2.5 rounded-full opacity-45"
+                                style={{ backgroundColor: keyStyle.text }}
+                              />
+                            )}
+                          </span>
                         </button>
                       );
                     })}
@@ -419,182 +621,212 @@ export function HeroPlayground({ content }: HeroPlaygroundProps) {
                 ))}
               </div>
             </div>
-
-            {/* Bottom Live Telemetry Bar */}
-            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3 text-[11.5px] text-[#9CA3AF]">
-              <div className="font-num flex items-center gap-4 font-mono">
-                <span>
-                  {content.keysLabel}: <strong className="text-[#F5F6F8]">{totalKeys}</strong>
-                </span>
-                <span>
-                  {content.wpmLabel}: <strong className="text-[#F5F6F8]">{wpm}</strong>
-                </span>
-                <span className="hidden sm:inline">
-                  Key: <strong className="text-amber-400">{lastKeyLabel}</strong>
-                </span>
-              </div>
-
-              {/* Stereo Pan Visualizer */}
-              <div className="flex items-center gap-2 font-mono text-[10.5px]">
-                <span className="text-[#6B7280]">L</span>
-                <div className="relative h-1.5 w-24 overflow-hidden rounded-full bg-white/[0.08]">
-                  <div
-                    className="absolute top-0 h-full w-3 -translate-x-1/2 rounded-full bg-[#F59E0B] transition-all duration-100"
-                    style={{ left: `${spatialPanning ? panPct : 50}%` }}
-                  />
-                </div>
-                <span className="text-[#6B7280]">R</span>
-              </div>
-            </div>
           </div>
 
-          {/* Right: Interactive Floating Tact Popover */}
-          <div
-            className={`flex flex-col justify-between rounded-[16px] border border-white/[0.12] bg-[#14171E] p-4 shadow-[0_20px_50px_rgba(0,0,0,0.45)] transition-opacity duration-200 ${
-              popoverOpen ? "opacity-100" : "pointer-events-none opacity-35"
-            }`}
-          >
-            <div>
-              {/* Header + Master Toggle */}
-              <div className="flex items-center justify-between pb-3">
-                <div className="flex items-center gap-2">
-                  <KeyboardIcon className="size-4 text-[#F59E0B]" />
-                  <span className="text-[14px] font-semibold text-white">Tact</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
-                      enabled
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : "bg-white/[0.08] text-[#9CA3AF]"
-                    }`}
-                  >
-                    {enabled ? "Active" : content.menuMuted}
-                  </span>
-                </div>
+          {/* Quiet Monochrome Telemetry Strip */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[12px]">
+            <div className="flex items-center gap-4 font-num">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[#6B7280]">{content.keysLabel}</span>
+                <span className="font-mono font-medium text-[#E5E7EB]">
+                  {keystrokeCount}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[#6B7280]">{content.wpmLabel}</span>
+                <span className="font-mono font-medium text-[#E5E7EB]">{wpm}</span>
+              </div>
+              <div className="hidden items-center gap-1.5 sm:flex">
+                <span className="text-[#6B7280]">Key</span>
+                <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#D1D5DB]">
+                  {lastCode}
+                </span>
+              </div>
+            </div>
 
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={enabled}
-                  onClick={() => setEnabled((v) => !v)}
-                  className={`relative h-5 w-9 cursor-pointer rounded-full transition-colors ${
-                    enabled ? "bg-[#F59E0B]" : "bg-white/[0.15]"
+            {/* Minimal Stereo Panning Indicator (-0.25 .. +0.25) */}
+            <div className="flex items-center gap-2 text-[11px] text-[#6B7280]">
+              <span className="font-mono">L</span>
+              <div className="relative h-1.5 w-24 overflow-hidden rounded-full bg-white/[0.08]">
+                <div className="absolute inset-y-0 left-1/2 w-[1px] bg-white/15" />
+                <div
+                  className="absolute top-0 h-1.5 w-2.5 -translate-x-1/2 rounded-full bg-[#E5E7EB] transition-[left] duration-100"
+                  style={{
+                    left: `${50 + (spatialPanning ? lastPan * 140 : 0)}%`,
+                  }}
+                />
+              </div>
+              <span className="font-mono">R</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Native-Feeling Tact Popover */}
+        <div className="flex flex-col justify-between rounded-[20px] border border-white/[0.08] bg-[#111317] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+          <div>
+            {/* Popover Header */}
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-[14px] font-semibold tracking-tight text-[#F5F6F8]">
+                  Tact
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                    enabled
+                      ? "bg-[#34D399]/12 text-[#34D399]"
+                      : "bg-white/[0.06] text-[#6B7280]"
                   }`}
                 >
-                  <span
-                    className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white transition-transform ${
-                      enabled ? "translate-x-4" : "translate-x-0"
-                    }`}
-                  />
-                </button>
+                  {enabled ? "Active" : "Muted"}
+                </span>
               </div>
 
-              {/* Volume Control */}
-              <div className="mb-3 flex items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2">
-                <button
-                  type="button"
-                  onClick={() => setEnabled((v) => !v)}
-                  className="cursor-pointer text-[#9CA3AF] hover:text-white"
-                  title={content.volumeLabel}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={enabled}
+                aria-label="Toggle Tact sound"
+                onClick={() => setEnabled((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 ${
+                  enabled ? "bg-[#D97706]" : "bg-white/[0.14]"
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform duration-200 ${
+                    enabled ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Master Volume Slider */}
+            <div className="mb-4 rounded-xl border border-white/[0.08] bg-black/30 px-3 py-2.5">
+              <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                <span className="text-[#9CA3AF]">{content.volumeLabel}</span>
+                <span className="font-mono font-num text-[#F5F6F8]">
+                  {Math.round(volume * 100)}%
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]"
+                  fill="currentColor"
                 >
-                  {enabled && volume > 0.02 ? (
-                    <Volume2Icon className="size-4 text-amber-400" />
-                  ) : (
-                    <VolumeXIcon className="size-4" />
-                  )}
-                </button>
+                  <path d="M7.5 3.2L4.2 6H2v4h2.2l3.3 2.8V3.2zm3.2 2.1a4 4 0 010 5.4l-.9-.9a2.7 2.7 0 000-3.6l.9-.9zm1.9-1.9a6.5 6.5 0 010 9.2l-.9-.9a5.2 5.2 0 000-7.4l.9-.9z" />
+                </svg>
                 <input
                   type="range"
                   min={0}
                   max={100}
                   value={Math.round(volume * 100)}
                   onChange={(e) => setVolume(Number(e.target.value) / 100)}
-                  className="h-1.5 w-full cursor-pointer accent-[#F59E0B]"
+                  aria-label={content.volumeLabel}
+                  style={{ accentColor: "#D97706" }}
+                  className="h-1.5 w-full cursor-pointer rounded-full bg-white/15"
                 />
-                <span className="font-num w-9 text-right font-mono text-[11px] text-[#9CA3AF]">
-                  {Math.round(volume * 100)}%
-                </span>
               </div>
+            </div>
 
-              {/* Sound Pack Selector */}
-              <div className="mb-1.5 text-[11px] font-medium tracking-wide text-[#9CA3AF]">
+            {/* 5 Bundled CC BY 4.0 Sound Packs */}
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6B7280]">
                 {content.packsHeading}
-              </div>
-              <div className="space-y-1.5">
-                {content.packs.map((pack) => {
-                  const active = pack.id === packId;
-                  return (
-                    <div
-                      key={pack.id}
-                      onClick={() => selectPack(pack.id)}
-                      className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2 transition-colors ${
-                        active
-                          ? "border-amber-500/70 bg-amber-500/10"
-                          : "border-white/[0.07] bg-white/[0.02] hover:border-white/[0.14] hover:bg-white/[0.05]"
+              </span>
+              <span className="font-mono text-[10px] text-[#6B7280]">5 Packs</span>
+            </div>
+
+            <div className="space-y-1.5">
+              {content.packs.map((pack) => {
+                const selected = pack.id === packId;
+                const swatch = KEYCAP_SETS[pack.id].swatch;
+                return (
+                  <div
+                    key={pack.id}
+                    className={`flex items-center justify-between rounded-xl border px-2.5 py-2 transition-colors ${
+                      selected
+                        ? "border-white/[0.14] bg-white/[0.06]"
+                        : "border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.04]"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handlePackSelect(pack.id, false)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    >
+                      {/* 2-Tone Matte Keycap Swatch */}
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 shrink-0 rounded-[3px] border border-white/15"
+                        style={{
+                          background: `linear-gradient(135deg, ${swatch[0]} 50%, ${swatch[1]} 50%)`,
+                        }}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12.5px] font-medium text-[#F5F6F8]">
+                          {pack.name}
+                        </span>
+                        <span className="block truncate text-[10.5px] text-[#6B7280]">
+                          {pack.feel}
+                        </span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handlePackSelect(pack.id, true)}
+                      title={`Audition ${pack.name}`}
+                      aria-label={`Audition ${pack.name}`}
+                      className={`ml-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-[10px] transition-colors ${
+                        selected
+                          ? "border-white/[0.14] bg-white/[0.08] text-[#F5F6F8]"
+                          : "border-white/[0.08] bg-black/30 text-[#9CA3AF] hover:text-[#F5F6F8]"
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="truncate text-[12.5px] font-medium text-[#F5F6F8]">
-                          {pack.name}
-                        </div>
-                        <div className="text-[11px] text-[#9CA3AF]">{pack.feel}</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPackId(pack.id);
-                          void soundEngine.playCadence(pack.id, Math.max(0.35, volume), spatialPanning);
-                        }}
-                        aria-label={`Preview ${pack.name}`}
-                        className="ml-2 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#9CA3AF] transition-colors hover:bg-white/[0.1] hover:text-amber-300"
-                      >
-                        <PlayIcon className="size-3.5 fill-current" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
+                      ▶
+                    </button>
+                  </div>
+                );
+              })}
             </div>
+          </div>
 
-            {/* Bottom Acoustic & Visual Quick Chips */}
-            <div className="mt-3 grid grid-cols-3 gap-1.5 border-t border-white/[0.07] pt-3">
-              <button
-                type="button"
-                onClick={() => setSpatialPanning((v) => !v)}
-                className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-medium transition-colors ${
-                  spatialPanning
-                    ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                    : "border-white/[0.08] bg-white/[0.02] text-[#9CA3AF]"
-                }`}
-              >
-                <HeadphonesIcon className="size-3" />
-                <span>{content.stereoLabel}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setKeyUpEnabled((v) => !v)}
-                className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-medium transition-colors ${
-                  keyUpEnabled
-                    ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                    : "border-white/[0.08] bg-white/[0.02] text-[#9CA3AF]"
-                }`}
-              >
-                <WavesIcon className="size-3" />
-                <span>{content.keyUpLabel}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowHeatmap((v) => !v)}
-                className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-medium transition-colors ${
-                  showHeatmap
-                    ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                    : "border-white/[0.08] bg-white/[0.02] text-[#9CA3AF]"
-                }`}
-              >
-                <FlameIcon className="size-3" />
-                <span>{content.heatmapLabel}</span>
-              </button>
-            </div>
+          {/* Bottom Quick Toggles */}
+          <div className="mt-4 grid grid-cols-3 gap-1.5 border-t border-white/[0.08] pt-3 text-[10.5px]">
+            <button
+              type="button"
+              onClick={() => setSpatialPanning((v) => !v)}
+              className={`rounded-lg border px-2 py-1.5 font-medium transition-colors ${
+                spatialPanning
+                  ? "border-white/[0.14] bg-white/[0.08] text-[#F5F6F8]"
+                  : "border-white/[0.06] bg-transparent text-[#6B7280]"
+              }`}
+            >
+              {content.stereoLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => setKeyUpEnabled((v) => !v)}
+              className={`rounded-lg border px-2 py-1.5 font-medium transition-colors ${
+                keyUpEnabled
+                  ? "border-white/[0.14] bg-white/[0.08] text-[#F5F6F8]"
+                  : "border-white/[0.06] bg-transparent text-[#6B7280]"
+              }`}
+            >
+              {content.keyUpLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => setHeatmapEnabled((v) => !v)}
+              className={`rounded-lg border px-2 py-1.5 font-medium transition-colors ${
+                heatmapEnabled
+                  ? "border-white/[0.14] bg-white/[0.08] text-[#F5F6F8]"
+                  : "border-white/[0.06] bg-transparent text-[#6B7280]"
+              }`}
+            >
+              {content.heatmapLabel}
+            </button>
           </div>
         </div>
       </div>
