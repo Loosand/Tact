@@ -2,10 +2,12 @@
 
 Native, lightweight mechanical keyboard typing sound utility written in Rust (`CPUI` + `kira` + procedural DSP).
 
-- **Pure-CPU Native UI**: Built with [CPUI](https://cpui.io) — zero WebView, zero Electron, zero GPU context, ~3.4 MB Release binary.
-- **Zero-Asset Procedural DSP**: Three copyright-clean synthesized switch profiles (`Thock`, `Clicky`, `Typewriter`) with `key-down` / `key-up` separation, stabilizer cavity resonance for large keys (`Space` / `Enter` / `Backspace`), micro pitch/volume jitter, and QWERTY spatial panning.
-- **Mechvibes V1 / V2 Compatible**: Locally import Mechvibes folders or `.zip` archives (`config.json` V1/V2 single & multi).
+- **Pure-CPU Native UI**: Built with [CPUI](https://cpui.io) — zero WebView, zero Electron, zero GPU context, ~3.5 MB Release binary and ~14–21 MB physical memory footprint (`footprint` on macOS).
+- **Live 65% Vector Mini Keyboard**: Real-time keystroke depression & accent glow visualizer at the top of the menu bar popover, with click-to-audition individual keys.
+- **Zero-Asset Procedural DSP & Live Switch Tuner**: Three copyright-clean synthesized switch profiles (`Thock`, `Clicky`, `Typewriter`) with `key-down` / `key-up` separation, stabilizer cavity resonance for large keys (`Space` / `Enter` / `Backspace`), micro pitch/volume jitter, QWERTY spatial panning, and per-profile real-time `Click` / `Thock` / `Release` sliders.
+- **Mechvibes V1 / V2 Compatible**: Locally import Mechvibes folders or `.zip` archives via file picker or drag-and-drop (`config.json` V1/V2 single & multi).
 - **Power-Aware Audio**: Suspends the `cpal` audio stream smoothly after 30 seconds of idle typing and wakes in milliseconds on the next keystroke.
+- **macOS Native Polish**: `NSStatusItem` menu bar app (`Tact.app` bundle with `LSUIElement = true`) and optional Launch at Login (`SMAppService`).
 - **Privacy & Security by Construction**:
   - Zero network requests.
   - Read-only `CGEventTap` (`kCGEventTapOptionListenOnly`) inspecting only physical hardware keycodes and repeat/modifier flags — never reading translated characters or text.
@@ -16,14 +18,18 @@ Native, lightweight mechanical keyboard typing sound utility written in Rust (`C
 
 - `crates/tact-core` — Unified `PhysicalKey`, core traits (`SoundSource`, `KeyListener`, `TrayHost`), `EventDispatcher`, and local TOML `ConfigStore`.
 - `crates/tact-audio` — `kira` audio worker with 30s idle suspension, procedural DSP synthesizer, and Mechvibes V1/V2 parser + `miniz_oxide` `.zip` importer.
-- `crates/tact-platform` — Isolated OS FFI boundary (macOS `CGEventTap`, Accessibility/Input Monitoring checks, Secure Input, `NSStatusItem` tray host).
-- `crates/tact-ui` — Pure-CPU `cpui` menu bar popover interface.
+- `crates/tact-platform` — Isolated OS FFI boundary (macOS `CGEventTap`, Accessibility/Input Monitoring checks, Secure Input, `NSStatusItem` tray host, `SMAppService` Login Item).
+- `crates/tact-ui` — Pure-CPU `cpui` menu bar popover, 65% mini keyboard visualizer, and Switch Tuner interface.
 - `crates/tact` — Binary entry point (`tact`).
 
 ## Quick Start (macOS)
 
 ```bash
-# Launch Tact in the macOS menu bar (Release build ~3.4 MB)
+# Build Tact.app (with LSUIElement=true and ad-hoc signature) and launch it
+./scripts/bundle-macos.sh
+open target/release/Tact.app
+
+# Or run directly from Cargo
 cargo run --release
 
 # Audition built-in DSP profiles from the terminal

@@ -6,7 +6,7 @@ pub mod dispatcher;
 pub mod key;
 pub mod traits;
 
-pub use config::{AppConfig, ConfigError, ConfigStore};
+pub use config::{AppConfig, ConfigError, ConfigStore, ProfileParams};
 pub use dispatcher::EventDispatcher;
 pub use key::{KeyAction, KeyEvent, KeySizeClass, PhysicalKey};
 pub use traits::{

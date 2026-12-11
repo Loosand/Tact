@@ -78,3 +78,31 @@ pub fn activate_app() {}
 
 /// No-op on non-macOS targets.
 pub fn configure_popover_window() {}
+
+/// Registration status for launching Tact at login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginItemStatus {
+    /// Registered and enabled.
+    Enabled,
+    /// Not registered.
+    Disabled,
+    /// Awaiting user approval.
+    RequiresApproval,
+    /// Unsupported on this platform/runtime.
+    Unavailable,
+}
+
+/// Queries the OS login item registration status.
+#[must_use]
+pub fn login_item_status() -> LoginItemStatus {
+    LoginItemStatus::Unavailable
+}
+
+/// Registers or unregisters Launch at Login (unsupported on stub targets).
+///
+/// # Errors
+///
+/// Always returns an unsupported error on stub targets.
+pub fn set_login_item_enabled(_enabled: bool) -> Result<LoginItemStatus, String> {
+    Err("Launch at Login is not supported on this platform".to_string())
+}

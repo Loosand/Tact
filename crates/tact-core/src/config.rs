@@ -9,6 +9,60 @@ use serde::{Deserialize, Serialize};
 
 use crate::traits::{AcousticParams, BuiltinProfile, SoundSelection};
 
+/// Per-profile saved acoustic tuning parameters (`click`, `thock`, `release`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfileParams {
+    /// Tuned parameters for [`BuiltinProfile::Thock`].
+    pub thock: AcousticParams,
+    /// Tuned parameters for [`BuiltinProfile::Clicky`].
+    pub clicky: AcousticParams,
+    /// Tuned parameters for [`BuiltinProfile::Typewriter`].
+    pub typewriter: AcousticParams,
+}
+
+impl Default for ProfileParams {
+    fn default() -> Self {
+        Self {
+            thock: BuiltinProfile::Thock.default_params(),
+            clicky: BuiltinProfile::Clicky.default_params(),
+            typewriter: BuiltinProfile::Typewriter.default_params(),
+        }
+    }
+}
+
+impl ProfileParams {
+    /// Clamps all profile parameter sets to `[0.0, 1.0]`.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        Self {
+            thock: self.thock.clamped(),
+            clicky: self.clicky.clamped(),
+            typewriter: self.typewriter.clamped(),
+        }
+    }
+
+    /// Returns the tuned parameters for `profile`.
+    #[must_use]
+    pub const fn get(&self, profile: BuiltinProfile) -> AcousticParams {
+        match profile {
+            BuiltinProfile::Thock => self.thock,
+            BuiltinProfile::Clicky => self.clicky,
+            BuiltinProfile::Typewriter => self.typewriter,
+        }
+    }
+
+    /// Stores tuned parameters for `profile`.
+    pub fn set(&mut self, profile: BuiltinProfile, params: AcousticParams) {
+        let clamped = params.clamped();
+        match profile {
+            BuiltinProfile::Thock => self.thock = clamped,
+            BuiltinProfile::Clicky => self.clicky = clamped,
+            BuiltinProfile::Typewriter => self.typewriter = clamped,
+        }
+    }
+}
+
 /// Persistent user configuration stored locally as `config.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,8 +75,10 @@ pub struct AppConfig {
     pub spatial_panning: bool,
     /// Currently selected built-in DSP profile or imported Mechvibes pack.
     pub active_sound: SoundSelection,
-    /// Acoustic parameters (preset defaults in M1; slider-bound in M2).
+    /// Active acoustic parameters (kept synced with the active built-in profile).
     pub acoustic_params: AcousticParams,
+    /// Saved acoustic tuning parameters per built-in profile.
+    pub profile_params: ProfileParams,
 }
 
 impl Default for AppConfig {
@@ -33,6 +89,7 @@ impl Default for AppConfig {
             spatial_panning: true,
             active_sound: SoundSelection::Builtin(BuiltinProfile::Thock),
             acoustic_params: BuiltinProfile::Thock.default_params(),
+            profile_params: ProfileParams::default(),
         }
     }
 }
@@ -46,7 +103,31 @@ impl AppConfig {
         }
         self.volume = self.volume.clamp(0.0, 1.0);
         self.acoustic_params = self.acoustic_params.clamped();
+        self.profile_params = self.profile_params.clamped();
+        if let SoundSelection::Builtin(profile) = self.active_sound {
+            self.acoustic_params = self.profile_params.get(profile);
+        }
         self
+    }
+
+    /// Returns the saved acoustic parameters for `profile`.
+    #[must_use]
+    pub const fn params_for(&self, profile: BuiltinProfile) -> AcousticParams {
+        self.profile_params.get(profile)
+    }
+
+    /// Updates saved acoustic parameters for `profile` and syncs `acoustic_params` if active.
+    pub fn set_params_for(&mut self, profile: BuiltinProfile, params: AcousticParams) {
+        let clamped = params.clamped();
+        self.profile_params.set(profile, clamped);
+        if self.active_sound == SoundSelection::Builtin(profile) {
+            self.acoustic_params = clamped;
+        }
+    }
+
+    /// Resets `profile` parameters back to its factory defaults.
+    pub fn reset_params_for(&mut self, profile: BuiltinProfile) {
+        self.set_params_for(profile, profile.default_params());
     }
 }
 
@@ -197,16 +278,28 @@ mod tests {
         let initial = store.load().expect("missing config uses defaults");
         assert_eq!(initial, AppConfig::default());
 
-        let updated = AppConfig {
+        let mut updated = AppConfig {
             enabled: false,
             volume: 0.42,
             spatial_panning: false,
             active_sound: SoundSelection::Builtin(BuiltinProfile::Typewriter),
             acoustic_params: BuiltinProfile::Typewriter.default_params(),
+            profile_params: ProfileParams::default(),
         };
+        let custom_thock = AcousticParams {
+            click: 0.45,
+            thock: 0.92,
+            release: 0.30,
+        };
+        updated.set_params_for(BuiltinProfile::Thock, custom_thock);
         store.save(&updated).expect("save succeeds");
         let reloaded = store.load().expect("reload succeeds");
         assert_eq!(reloaded, updated);
+        assert_eq!(reloaded.params_for(BuiltinProfile::Thock), custom_thock);
+        assert_eq!(
+            reloaded.params_for(BuiltinProfile::Typewriter),
+            BuiltinProfile::Typewriter.default_params()
+        );
 
         let _ = fs::remove_dir_all(&temp);
     }

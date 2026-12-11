@@ -1,9 +1,11 @@
 #![deny(unsafe_code)]
 //! Pure-CPU `cpui` menu bar popover UI for Tact.
 
+pub mod keyboard;
 pub mod popover;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -18,14 +20,16 @@ use tact_audio::{
     AudioEngine, InstalledPack, import_sound_pack, remove_installed_pack, scan_installed_packs,
 };
 use tact_core::{
-    AppConfig, BuiltinProfile, ConfigStore, EventDispatcher, KeyListener, ListenerEvent,
-    PermissionState, SoundSelection, TrayAnchor, TrayEvent, TrayHost,
+    AppConfig, BuiltinProfile, ConfigStore, EventDispatcher, KeyAction, KeyListener, ListenerEvent,
+    PermissionState, PhysicalKey, SoundSelection, SoundTrigger, TrayAnchor, TrayEvent, TrayHost,
 };
 use tact_platform::{
-    PlatformKeyListener, PlatformTrayHost, WorkspaceResetGuard, activate_app,
-    check_input_permission, configure_popover_window, open_accessibility_settings,
-    set_accessory_activation_policy,
+    LoginItemStatus, PlatformKeyListener, PlatformTrayHost, WorkspaceResetGuard, activate_app,
+    check_input_permission, configure_popover_window, login_item_status,
+    open_accessibility_settings, set_accessory_activation_policy, set_login_item_enabled,
 };
+
+use crate::keyboard::{KeyVisualState, render_mini_keyboard};
 
 use crate::popover::{
     POPOVER_HEIGHT, POPOVER_WIDTH, PopoverVisibility, clamp_popover_position,
@@ -55,7 +59,13 @@ struct TactApp {
     engine: Arc<AudioEngine>,
     installed_packs: Vec<InstalledPack>,
     permission: PermissionState,
+    login_status: LoginItemStatus,
     volume_pct: f32,
+    tuner_click_pct: f32,
+    tuner_thock_pct: f32,
+    tuner_release_pct: f32,
+    key_visual: Arc<Mutex<KeyVisualState>>,
+    popover_visible: Arc<AtomicBool>,
     visibility: PopoverVisibility,
     pending_anchor: Option<TrayAnchor>,
     needs_window_config: bool,
@@ -92,7 +102,9 @@ impl TactApp {
             validated_config.acoustic_params,
         ));
         let volume_pct = (validated_config.volume * 100.0).round();
+        let params = validated_config.acoustic_params;
         let permission = check_input_permission();
+        let login_status = login_item_status();
 
         Self {
             store,
@@ -101,7 +113,13 @@ impl TactApp {
             engine,
             installed_packs,
             permission,
+            login_status,
             volume_pct,
+            tuner_click_pct: (params.click * 100.0).round(),
+            tuner_thock_pct: (params.thock * 100.0).round(),
+            tuner_release_pct: (params.release * 100.0).round(),
+            key_visual: Arc::new(Mutex::new(KeyVisualState::default())),
+            popover_visible: Arc::new(AtomicBool::new(false)),
             visibility: PopoverVisibility::default(),
             pending_anchor: None,
             needs_window_config: false,
@@ -149,6 +167,8 @@ impl TactApp {
 
         let dispatcher = Arc::clone(&self.dispatcher);
         let engine = Arc::clone(&self.engine);
+        let key_visual = Arc::clone(&self.key_visual);
+        let popover_visible = Arc::clone(&self.popover_visible);
         let ui_waker = waker;
         self.pump_handle = thread::Builder::new()
             .name("tact-event-pump".to_string())
@@ -156,17 +176,30 @@ impl TactApp {
                 for ev in listener_rx {
                     match ev {
                         ListenerEvent::Key(key_ev) => {
+                            let now = Instant::now();
+                            if let Ok(mut vis) = key_visual.lock() {
+                                vis.on_event(key_ev.key, key_ev.action, now);
+                            }
                             let trigger = dispatcher
                                 .lock()
                                 .ok()
-                                .and_then(|mut d| d.handle_event(key_ev, Instant::now()));
+                                .and_then(|mut d| d.handle_event(key_ev, now));
                             if let Some(trigger) = trigger {
                                 engine.play(trigger);
+                            }
+                            if popover_visible.load(Ordering::Relaxed) {
+                                ui_waker.wake();
                             }
                         }
                         ListenerEvent::ResetPressed => {
                             if let Ok(mut d) = dispatcher.lock() {
                                 d.reset_pressed();
+                            }
+                            if let Ok(mut vis) = key_visual.lock() {
+                                vis.reset();
+                            }
+                            if popover_visible.load(Ordering::Relaxed) {
+                                ui_waker.wake();
                             }
                         }
                         ListenerEvent::PermissionChanged(perm) => {
@@ -219,18 +252,44 @@ impl TactApp {
 
     fn select_sound(&mut self, selection: SoundSelection) {
         let params = match &selection {
-            SoundSelection::Builtin(p) => p.default_params(),
+            SoundSelection::Builtin(p) => self.config.params_for(*p),
             SoundSelection::CustomPack(_) => self.config.acoustic_params,
         };
         self.config.active_sound = selection;
         self.config.acoustic_params = params;
+        self.sync_tuner_sliders(params);
         self.sync_audio_and_dispatcher();
         self.save_config_now();
     }
 
+    fn sync_tuner_sliders(&mut self, params: tact_core::AcousticParams) {
+        self.tuner_click_pct = (params.click * 100.0).round();
+        self.tuner_thock_pct = (params.thock * 100.0).round();
+        self.tuner_release_pct = (params.release * 100.0).round();
+    }
+
+    fn audition_key(&self, key: PhysicalKey) {
+        let pan = if self.config.spatial_panning {
+            key.panning()
+        } else {
+            0.0
+        };
+        if let Ok(mut vis) = self.key_visual.lock() {
+            vis.pulse_click(key, Instant::now());
+        }
+        self.engine.play(SoundTrigger {
+            key,
+            action: KeyAction::Down,
+            is_repeat: false,
+            pan,
+            volume: self.config.volume.max(0.25),
+            params: self.config.acoustic_params,
+        });
+    }
+
     fn audition_sound(&self, selection: SoundSelection) {
         let params = match &selection {
-            SoundSelection::Builtin(p) => p.default_params(),
+            SoundSelection::Builtin(p) => self.config.params_for(*p),
             SoundSelection::CustomPack(_) => self.config.acoustic_params,
         };
         self.engine.play_cadence_preview(
@@ -273,6 +332,8 @@ impl TactApp {
 
     fn show_popover_at(&mut self, app: &mut AppControl<'_>, anchor: Option<TrayAnchor>) {
         set_accessory_activation_policy();
+        self.popover_visible.store(true, Ordering::Relaxed);
+        self.login_status = login_item_status();
         self.installed_packs = scan_installed_packs(&self.store.sounds_dir());
         if let Some(listener) = &mut self.listener {
             listener.recheck_permission();
@@ -304,6 +365,7 @@ impl TactApp {
     }
 
     fn hide_popover(&mut self, app: &mut AppControl<'_>) {
+        self.popover_visible.store(false, Ordering::Relaxed);
         self.flush_debounced_config();
         app.hide_window(Window::named(POPOVER_WINDOW_KEY));
     }
@@ -378,6 +440,17 @@ impl TactApp {
             });
     }
 
+    fn render_keyboard_section(&mut self, ui: &mut Ui<'_>) {
+        let clicked_key = if let Ok(mut vis) = self.key_visual.lock() {
+            render_mini_keyboard(ui, &mut vis, self.config.enabled)
+        } else {
+            None
+        };
+        if let Some(key) = clicked_key {
+            self.audition_key(key);
+        }
+    }
+
     fn render_volume_section(&mut self, ui: &mut Ui<'_>) {
         let icon = if !self.config.enabled || self.volume_pct <= 0.5 {
             IconName::VolumeOff
@@ -421,7 +494,7 @@ impl TactApp {
         ui.column().w_fill().gap(6).children(|ui| {
             ui.text("Sound Profile").text_sm().muted();
 
-            ui.scroll().w_fill().h(178).children(|ui| {
+            ui.scroll().w_fill().h(124).children(|ui| {
                 ui.column().w_fill().gap(5).children(|ui| {
                     for profile in BuiltinProfile::ALL {
                         let sel = SoundSelection::Builtin(profile);
@@ -468,6 +541,58 @@ impl TactApp {
         }
     }
 
+    fn render_switch_tuner(&mut self, ui: &mut Ui<'_>) {
+        let SoundSelection::Builtin(profile) = self.config.active_sound else {
+            return;
+        };
+
+        ui.column()
+            .w_fill()
+            .p(8)
+            .gap(5)
+            .bg_muted()
+            .rounded_md()
+            .bordered()
+            .children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .justify_between()
+                    .children(|ui| {
+                        ui.text("Switch Tuner").text_sm();
+                        if ui
+                            .button("Reset")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Refresh)
+                            .clicked()
+                        {
+                            self.config.reset_params_for(profile);
+                            let defaults = self.config.params_for(profile);
+                            self.sync_tuner_sliders(defaults);
+                            self.sync_audio_and_dispatcher();
+                            self.save_config_now();
+                        }
+                    });
+
+                let mut changed = false;
+                changed |= render_tuner_row(ui, "Click", &mut self.tuner_click_pct);
+                changed |= render_tuner_row(ui, "Thock", &mut self.tuner_thock_pct);
+                changed |= render_tuner_row(ui, "Release", &mut self.tuner_release_pct);
+
+                if changed {
+                    let params = tact_core::AcousticParams {
+                        click: (self.tuner_click_pct / 100.0).clamp(0.0, 1.0),
+                        thock: (self.tuner_thock_pct / 100.0).clamp(0.0, 1.0),
+                        release: (self.tuner_release_pct / 100.0).clamp(0.0, 1.0),
+                    };
+                    self.config.set_params_for(profile, params);
+                    self.sync_audio_and_dispatcher();
+                    self.config_dirty_at = Some(Instant::now());
+                }
+            });
+    }
+
     fn render_spatial_and_import(&mut self, ui: &mut Ui<'_>) {
         ui.row()
             .w_fill()
@@ -485,6 +610,49 @@ impl TactApp {
                     self.save_config_now();
                 }
             });
+
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .children(|ui| {
+                ui.text("Launch at Login").text_sm();
+                if self.login_status == LoginItemStatus::Unavailable {
+                    ui.text("Tact.app only").text_sm().muted();
+                } else {
+                    let mut login_enabled = self.login_status == LoginItemStatus::Enabled;
+                    if ui.switch(&mut login_enabled, "").changed() {
+                        match set_login_item_enabled(login_enabled) {
+                            Ok(status) => {
+                                self.login_status = status;
+                                if status == LoginItemStatus::RequiresApproval {
+                                    self.status_notice = Some((
+                                        "Approve Tact in System Settings -> Login Items"
+                                            .to_string(),
+                                        false,
+                                    ));
+                                }
+                            }
+                            Err(err) => {
+                                self.status_notice = Some((err, true));
+                            }
+                        }
+                    }
+                }
+            });
+
+        if ui.files_hovering() {
+            let accent = ui.theme().accent;
+            ui.row()
+                .w_fill()
+                .p(8)
+                .bg_muted()
+                .rounded_md()
+                .border(1, accent)
+                .children(|ui| {
+                    ui.text("Drop Mechvibes folder or .zip to import").text_sm();
+                });
+        }
 
         ui.column().w_fill().gap(6).children(|ui| {
             ui.row().w_fill().gap(8).children(|ui| {
@@ -531,7 +699,7 @@ impl TactApp {
         });
     }
 
-    fn handle_file_dialogs(&mut self, ui: &mut Ui<'_>) {
+    fn handle_file_dialogs_and_drops(&mut self, ui: &mut Ui<'_>) {
         for key in [DIALOG_IMPORT_FOLDER, DIALOG_IMPORT_ZIP] {
             if let Some(outcome) = ui.file_dialog_outcome(key) {
                 let chosen = match outcome {
@@ -544,7 +712,26 @@ impl TactApp {
                 }
             }
         }
+        if let Some(dropped) = ui.dropped_files().first().cloned() {
+            self.handle_import_path(&dropped);
+        }
     }
+}
+
+fn render_tuner_row(ui: &mut Ui<'_>, label: &str, value_pct: &mut f32) -> bool {
+    let mut changed = false;
+    ui.row().w_fill().gap(8).items_center().children(|ui| {
+        ui.text(label).text_sm().muted().w(52);
+        if ui.slider(value_pct, 0.0_f32..=100.0).step(1.0).changed() {
+            changed = true;
+        }
+        ui.text(format_args!("{:.0}%", *value_pct))
+            .text_sm()
+            .muted()
+            .tabular_nums(true)
+            .w(34);
+    });
+    changed
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -687,7 +874,7 @@ impl App for TactApp {
             ui.set_window_position(x, y);
         }
 
-        self.handle_file_dialogs(ui);
+        self.handle_file_dialogs_and_drops(ui);
         self.flush_debounced_config();
 
         let should_hide = ui.key_pressed(Key::Escape)
@@ -696,6 +883,7 @@ impl App for TactApp {
             if ui.key_pressed(Key::Escape) {
                 self.visibility.hide();
             }
+            self.popover_visible.store(false, Ordering::Relaxed);
             self.save_config_now();
             ui.hide_window();
             return;
@@ -713,15 +901,16 @@ impl App for TactApp {
                     .rounded_lg()
                     .bordered()
                     .shadow_lg()
-                    .p(14)
-                    .gap(10)
+                    .p(12)
+                    .gap(8)
                     .children(|ui| {
                         self.render_header(ui);
                         self.render_permission_banner(ui);
-                        ui.separator();
+                        self.render_keyboard_section(ui);
                         self.render_volume_section(ui);
                         ui.separator();
                         self.render_sound_profiles(ui);
+                        self.render_switch_tuner(ui);
                         ui.separator();
                         self.render_spatial_and_import(ui);
                         ui.spacer();
@@ -747,6 +936,7 @@ impl App for TactApp {
 
         if quit_requested {
             self.quit_requested = true;
+            self.popover_visible.store(false, Ordering::Relaxed);
             self.save_config_now();
             self.engine.suspend_now();
             ui.close_window();

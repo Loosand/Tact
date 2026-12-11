@@ -2,10 +2,12 @@
 
 pub mod key_listener;
 pub mod keycode;
+pub mod login_item;
 pub mod permissions;
 pub mod tray;
 
 pub use key_listener::{MacKeyListener, WorkspaceResetGuard};
+pub use login_item::{LoginItemStatus, login_item_status, set_login_item_enabled};
 pub use permissions::{
     check_input_permission, is_secure_input_enabled, open_accessibility_settings,
     open_input_monitoring_settings,

@@ -6,9 +6,9 @@ use cpui::Rect;
 use tact_core::TrayAnchor;
 
 /// Logical width of the Tact popover window (including 8px outer shadow margin per side).
-pub const POPOVER_WIDTH: f32 = 332.0;
+pub const POPOVER_WIDTH: f32 = 340.0;
 /// Logical height of the Tact popover window (including 8px outer shadow margin per side).
-pub const POPOVER_HEIGHT: f32 = 520.0;
+pub const POPOVER_HEIGHT: f32 = 650.0;
 
 const EDGE_MARGIN: f32 = 8.0;
 const BLUR_GRACE: Duration = Duration::from_millis(160);
