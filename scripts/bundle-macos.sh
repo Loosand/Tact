@@ -51,7 +51,23 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP_DIR"
+SIGN_ID="${CODESIGN_IDENTITY:-}"
+if [[ -z "$SIGN_ID" ]]; then
+    SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 '"Apple Development:' | awk '{print $2}' || true)"
+fi
+
+if [[ -n "$SIGN_ID" ]]; then
+    echo "Signing $APP_DIR with Apple Development identity ($SIGN_ID)..."
+    if codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"; then
+        echo "Signed with persistent identity: $SIGN_ID"
+    else
+        echo "Note: persistent signing failed (keychain locked or unavailable); falling back to ad-hoc signing."
+        codesign --force --deep --sign - "$APP_DIR"
+    fi
+else
+    echo "No Apple Development identity found; using ad-hoc signing."
+    codesign --force --deep --sign - "$APP_DIR"
+fi
 codesign --verify --deep --strict "$APP_DIR"
 
 BIN_SIZE=$(ls -lh "$MACOS_DIR/tact" | awk '{print $5}')

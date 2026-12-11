@@ -208,11 +208,17 @@ impl KeyListener for MacKeyListener {
 
     fn recheck_permission(&mut self) {
         let current = check_input_permission();
-        if let Ok(mut guard) = self.shared.lock()
-            && guard.permission != current
-        {
-            guard.permission = current;
-            let _ = self.tx.send(ListenerEvent::PermissionChanged(current));
+        if let Ok(mut guard) = self.shared.lock() {
+            if guard.permission != current {
+                guard.permission = current;
+                let _ = self.tx.send(ListenerEvent::PermissionChanged(current));
+            }
+            if current != PermissionState::Granted && guard.run_loop != 0 {
+                let rl = guard.run_loop as CFRunLoopRef;
+                // SAFETY: `CFRunLoopStop` is thread-safe and stops the listener's active run loop
+                // so a tap created without valid TCC trust can tear down cleanly.
+                unsafe { CFRunLoopStop(rl) };
+            }
         }
     }
 }
@@ -243,6 +249,19 @@ fn listener_thread(tx: Sender<ListenerEvent>, shared: Arc<Mutex<SharedState>>) {
             break;
         }
 
+        let perm = check_input_permission();
+        if perm != PermissionState::Granted {
+            if perm != last_reported {
+                last_reported = perm;
+                if let Ok(mut guard) = shared.lock() {
+                    guard.permission = perm;
+                }
+                let _ = tx.send(ListenerEvent::PermissionChanged(perm));
+            }
+            thread::sleep(Duration::from_millis(1000));
+            continue;
+        }
+
         let ctx = Box::new(TapContext {
             tx: tx.clone(),
             tap_port: AtomicUsize::new(0),
@@ -270,19 +289,18 @@ fn listener_thread(tx: Sender<ListenerEvent>, shared: Arc<Mutex<SharedState>>) {
         if tap.is_null() {
             // SAFETY: `tap` failed to create, so callback will never run; reclaim `ctx_ptr`.
             unsafe { drop(Box::from_raw(ctx_ptr)) };
-            let perm = check_input_permission();
-            if perm != last_reported {
-                last_reported = perm;
+            let denied = PermissionState::Denied;
+            if denied != last_reported {
+                last_reported = denied;
                 if let Ok(mut guard) = shared.lock() {
-                    guard.permission = perm;
+                    guard.permission = denied;
                 }
-                let _ = tx.send(ListenerEvent::PermissionChanged(perm));
+                let _ = tx.send(ListenerEvent::PermissionChanged(denied));
             }
-            thread::sleep(Duration::from_millis(1500));
+            thread::sleep(Duration::from_millis(1000));
             continue;
         }
 
-        // Actually creating the listen-only tap succeeded, so permission is effectively Granted.
         if last_reported != PermissionState::Granted {
             last_reported = PermissionState::Granted;
             if let Ok(mut guard) = shared.lock() {

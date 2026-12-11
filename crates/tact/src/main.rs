@@ -14,7 +14,7 @@ use tact_core::{
     AcousticParams, BuiltinProfile, ConfigStore, EventDispatcher, ListenerEvent, PermissionState,
     SoundSelection,
 };
-use tact_platform::{PlatformKeyListener, check_input_permission};
+use tact_platform::{PlatformKeyListener, check_input_permission, input_permission_details};
 
 const APP_ID: &str = "io.tact.app";
 
@@ -43,6 +43,7 @@ fn main() -> ExitCode {
             run_import(Path::new(path))
         }
         "--headless" => run_headless(),
+        "--diagnose" => run_diagnose(),
         other => {
             eprintln!("Unrecognized argument: {other}");
             print_help();
@@ -64,6 +65,7 @@ fn print_help() {
            tact --background          Launch silently in the macOS menu bar\n  \
            tact --panel               Open or focus the control panel window\n  \
            tact --headless            Run global CGEventTap audio listener in terminal\n  \
+           tact --diagnose            Print macOS input permission, Secure Input, and config state\n  \
            tact --preview <target>    Audition built-in profile ({ids}) or pack:<id>\n  \
            tact --import <path>       Import a local Mechvibes folder or .zip archive\n  \
            tact --help                Show this help message"
@@ -138,6 +140,34 @@ fn run_headless() -> ExitCode {
         }
     }
 
+    ExitCode::SUCCESS
+}
+
+fn run_diagnose() -> ExitCode {
+    let details = input_permission_details();
+    let effective = check_input_permission();
+    let config = ConfigStore::default_location()
+        .ok()
+        .and_then(|s| s.load().ok())
+        .unwrap_or_default();
+
+    println!(
+        "Accessibility (AXIsProcessTrusted): {}",
+        details.accessibility
+    );
+    println!(
+        "Input Monitoring (CGPreflightListenEventAccess): {}",
+        details.input_monitoring
+    );
+    println!("Effective permission: {effective:?}");
+    println!("Secure Input active: {}", details.secure_input);
+    println!(
+        "Config: enabled={}, volume={:.0}%, spatial_panning={}, active_sound={:?}",
+        config.enabled,
+        config.volume * 100.0,
+        config.spatial_panning,
+        config.active_sound
+    );
     ExitCode::SUCCESS
 }
 

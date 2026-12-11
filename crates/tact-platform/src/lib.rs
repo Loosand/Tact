@@ -8,15 +8,17 @@ mod stub;
 
 #[cfg(target_os = "macos")]
 pub use macos::{
-    LoginItemStatus, MacKeyListener as PlatformKeyListener, MacTrayHost as PlatformTrayHost,
-    WorkspaceResetGuard, activate_app, check_input_permission, configure_popover_window,
-    is_secure_input_enabled, login_item_status, open_accessibility_settings,
-    open_input_monitoring_settings, set_accessory_activation_policy, set_login_item_enabled,
+    InputPermissionDetails, LoginItemStatus, MacKeyListener as PlatformKeyListener,
+    MacTrayHost as PlatformTrayHost, WorkspaceResetGuard, activate_app, check_input_permission,
+    configure_popover_window, input_permission_details, is_secure_input_enabled, login_item_status,
+    open_accessibility_settings, open_input_monitoring_settings, request_input_permission,
+    set_accessory_activation_policy, set_login_item_enabled,
 };
 #[cfg(not(target_os = "macos"))]
 pub use stub::{
-    LoginItemStatus, StubKeyListener as PlatformKeyListener, StubTrayHost as PlatformTrayHost,
-    WorkspaceResetGuard, activate_app, check_input_permission, configure_popover_window,
-    is_secure_input_enabled, login_item_status, open_accessibility_settings,
-    open_input_monitoring_settings, set_accessory_activation_policy, set_login_item_enabled,
+    InputPermissionDetails, LoginItemStatus, StubKeyListener as PlatformKeyListener,
+    StubTrayHost as PlatformTrayHost, WorkspaceResetGuard, activate_app, check_input_permission,
+    configure_popover_window, input_permission_details, is_secure_input_enabled, login_item_status,
+    open_accessibility_settings, open_input_monitoring_settings, request_input_permission,
+    set_accessory_activation_policy, set_login_item_enabled,
 };

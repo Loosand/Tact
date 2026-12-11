@@ -25,8 +25,9 @@ use tact_core::{
 };
 use tact_platform::{
     LoginItemStatus, PlatformKeyListener, PlatformTrayHost, WorkspaceResetGuard, activate_app,
-    check_input_permission, configure_popover_window, login_item_status,
-    open_accessibility_settings, set_accessory_activation_policy, set_login_item_enabled,
+    check_input_permission, configure_popover_window, is_secure_input_enabled, login_item_status,
+    open_accessibility_settings, open_input_monitoring_settings, request_input_permission,
+    set_accessory_activation_policy, set_login_item_enabled,
 };
 
 use crate::keyboard::{KeyVisualState, render_mini_keyboard};
@@ -426,6 +427,8 @@ impl TactApp {
                     let (badge_text, tone_muted, tone_warn) =
                         if self.permission != PermissionState::Granted {
                             ("Needs Access", false, true)
+                        } else if is_secure_input_enabled() {
+                            ("Secure Input", false, true)
                         } else if self.config.enabled {
                             ("Active", false, false)
                         } else {
@@ -473,13 +476,26 @@ impl TactApp {
             .children(|ui| {
                 ui.row().gap(6).items_center().children(|ui| {
                     ui.icon(IconName::Shield);
-                    ui.text("Input permission required").text_sm();
+                    ui.text("Input Monitoring required").text_sm();
                 });
-                ui.text("Tact only reads physical keycodes, never typed text or passwords.")
-                    .text_sm()
-                    .muted();
-                ui.row().gap(8).children(|ui| {
-                    if ui.button("Open Settings").primary().small().clicked() {
+                ui.text(
+                    "Grant Input Monitoring (or Accessibility) so Tact can hear global keystrokes. Tact only reads physical keycodes, never typed text or passwords.",
+                )
+                .text_sm()
+                .muted();
+                ui.row().gap(6).children(|ui| {
+                    if ui.button("Input Monitoring").primary().small().clicked() {
+                        let state = request_input_permission();
+                        self.permission = state;
+                        if state != PermissionState::Granted {
+                            open_input_monitoring_settings();
+                        }
+                        if let Some(listener) = &mut self.listener {
+                            listener.recheck_permission();
+                            self.permission = listener.permission_state();
+                        }
+                    }
+                    if ui.button("Accessibility").outline().small().clicked() {
                         open_accessibility_settings();
                     }
                     if ui

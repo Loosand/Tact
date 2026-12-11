@@ -34,9 +34,36 @@ impl WorkspaceResetGuard {
     }
 }
 
+/// Detailed breakdown of global key-listening permissions and Secure Input state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputPermissionDetails {
+    /// Accessibility trust.
+    pub accessibility: bool,
+    /// Input Monitoring permission.
+    pub input_monitoring: bool,
+    /// Whether OS secure input mode is currently active.
+    pub secure_input: bool,
+}
+
+/// Queries detailed global input permission status on stub targets.
+#[must_use]
+pub fn input_permission_details() -> InputPermissionDetails {
+    InputPermissionDetails {
+        accessibility: false,
+        input_monitoring: false,
+        secure_input: false,
+    }
+}
+
 /// Checks global input permission state.
 #[must_use]
 pub fn check_input_permission() -> PermissionState {
+    PermissionState::Unavailable
+}
+
+/// Prompts for global input permission (unavailable on stub targets).
+#[must_use]
+pub fn request_input_permission() -> PermissionState {
     PermissionState::Unavailable
 }
 

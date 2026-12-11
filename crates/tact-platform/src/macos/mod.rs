@@ -9,8 +9,9 @@ pub mod tray;
 pub use key_listener::{MacKeyListener, WorkspaceResetGuard};
 pub use login_item::{LoginItemStatus, login_item_status, set_login_item_enabled};
 pub use permissions::{
-    check_input_permission, is_secure_input_enabled, open_accessibility_settings,
-    open_input_monitoring_settings,
+    InputPermissionDetails, check_input_permission, input_permission_details,
+    is_secure_input_enabled, open_accessibility_settings, open_input_monitoring_settings,
+    request_input_permission,
 };
 pub use tray::{
     MacTrayHost, activate_app, configure_popover_window, set_accessory_activation_policy,
