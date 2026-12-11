@@ -231,6 +231,8 @@ pub struct TrayAnchor {
 pub enum TrayEvent {
     /// Left-click on tray icon requesting popover toggle anchored to `TrayAnchor`.
     TogglePopover(TrayAnchor),
+    /// Menu / pop-out action requesting the independent control panel window.
+    OpenPanel,
     /// Menu action toggling master sound enablement.
     ToggleEnabled,
     /// Menu action requesting clean application shutdown.

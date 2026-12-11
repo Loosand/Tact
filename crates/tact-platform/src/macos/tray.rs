@@ -112,7 +112,7 @@ pub fn configure_popover_window() {
                 continue;
             }
             let title_str = std::ffi::CStr::from_ptr(utf8).to_string_lossy();
-            if title_str == "Tact" {
+            if title_str == "Tact Popover" {
                 let _: () = msg_send![win_ref, setLevel: NS_STATUS_WINDOW_LEVEL];
                 let _: () = msg_send![win_ref, setCollectionBehavior: COLLECTION_BEHAVIOR];
                 let _: () = msg_send![win_ref, setMovable: Bool::NO];
@@ -242,6 +242,7 @@ fn target_class() -> Option<&'static AnyClass> {
         // SAFETY: Selector signatures return void and take `(self, _cmd, sender)`.
         unsafe {
             builder.add_method(sel!(onStatusClick:), on_status_click as ActionFn);
+            builder.add_method(sel!(onMenuOpenPanel:), on_menu_open_panel as ActionFn);
             builder.add_method(sel!(onMenuToggle:), on_menu_toggle as ActionFn);
             builder.add_method(sel!(onMenuQuit:), on_menu_quit as ActionFn);
         }
@@ -283,6 +284,14 @@ extern "C-unwind" fn on_status_click(target: *mut AnyObject, _cmd: Sel, sender: 
     emit_tray_event(TrayEvent::TogglePopover(anchor));
 }
 
+extern "C-unwind" fn on_menu_open_panel(
+    _target: *mut AnyObject,
+    _cmd: Sel,
+    _sender: *mut AnyObject,
+) {
+    emit_tray_event(TrayEvent::OpenPanel);
+}
+
 extern "C-unwind" fn on_menu_toggle(_target: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
     emit_tray_event(TrayEvent::ToggleEnabled);
 }
@@ -300,6 +309,29 @@ fn emit_tray_event(event: TrayEvent) {
     }
 }
 
+unsafe fn add_menu_item(menu: &AnyObject, title: &str, action: Sel, target: *mut AnyObject) {
+    let Some(ns_title) = ns_string(title) else {
+        return;
+    };
+    let Some(empty) = ns_string("") else {
+        return;
+    };
+    // SAFETY: Caller guarantees main thread, valid `menu`, `target`, and `action` selector.
+    unsafe {
+        let item: Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
+        let item: Option<Retained<AnyObject>> = msg_send![
+            item,
+            initWithTitle: &*ns_title,
+            action: action,
+            keyEquivalent: &*empty
+        ];
+        if let Some(item) = item {
+            let _: () = msg_send![&*item, setTarget: target];
+            let _: () = msg_send![menu, addItem: &*item];
+        }
+    }
+}
+
 unsafe fn show_context_menu(target: *mut AnyObject) {
     let status_item_ptr = callback_slot()
         .lock()
@@ -310,44 +342,17 @@ unsafe fn show_context_menu(target: *mut AnyObject) {
         return;
     }
 
-    // SAFETY: Creates a transient `NSMenu` with two items targeting `target` and pops it via
+    // SAFETY: Creates a transient `NSMenu` with items targeting `target` and pops it via
     // `popUpStatusItemMenu:` on the main thread.
     unsafe {
         let menu: Retained<AnyObject> = msg_send![class!(NSMenu), new];
-        if let Some(toggle_title) = ns_string("Toggle Mute")
-            && let Some(empty) = ns_string("")
-        {
-            let item: Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
-            let item: Option<Retained<AnyObject>> = msg_send![
-                item,
-                initWithTitle: &*toggle_title,
-                action: sel!(onMenuToggle:),
-                keyEquivalent: &*empty
-            ];
-            if let Some(item) = item {
-                let _: () = msg_send![&*item, setTarget: target];
-                let _: () = msg_send![&*menu, addItem: &*item];
-            }
-        }
+        add_menu_item(&menu, "Open Control Panel", sel!(onMenuOpenPanel:), target);
+        add_menu_item(&menu, "Toggle Mute", sel!(onMenuToggle:), target);
         let sep: *mut AnyObject = msg_send![class!(NSMenuItem), separatorItem];
         if !sep.is_null() {
             let _: () = msg_send![&*menu, addItem: sep];
         }
-        if let Some(quit_title) = ns_string("Quit Tact")
-            && let Some(empty) = ns_string("")
-        {
-            let item: Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
-            let item: Option<Retained<AnyObject>> = msg_send![
-                item,
-                initWithTitle: &*quit_title,
-                action: sel!(onMenuQuit:),
-                keyEquivalent: &*empty
-            ];
-            if let Some(item) = item {
-                let _: () = msg_send![&*item, setTarget: target];
-                let _: () = msg_send![&*menu, addItem: &*item];
-            }
-        }
+        add_menu_item(&menu, "Quit Tact", sel!(onMenuQuit:), target);
         let _: () = msg_send![status_item_ptr, popUpStatusItemMenu: &*menu];
     }
 }

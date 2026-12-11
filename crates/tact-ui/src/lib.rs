@@ -37,18 +37,26 @@ use crate::popover::{
 };
 
 const POPOVER_WINDOW_KEY: &str = "popover";
+const PANEL_WINDOW_KEY: &str = "panel";
 const DIALOG_IMPORT_FOLDER: &str = "import_folder";
 const DIALOG_IMPORT_ZIP: &str = "import_zip";
 const CONFIG_DEBOUNCE: Duration = Duration::from_millis(220);
 
 /// Launches the Tact menu bar application using `cpui::run_in_background`.
 ///
+/// When `open_panel_on_start` is `true`, opens the independent control panel window on startup
+/// while still keeping Tact resident in the macOS menu bar after the window is closed.
+///
 /// # Errors
 ///
 /// Returns an error string if the `cpui` event loop fails to initialize.
-pub fn run_app(store: ConfigStore, instance: SingleInstance) -> Result<(), String> {
+pub fn run_app(
+    store: ConfigStore,
+    instance: SingleInstance,
+    open_panel_on_start: bool,
+) -> Result<(), String> {
     let config = store.load().unwrap_or_default();
-    let app = TactApp::new(store, config, instance);
+    let app = TactApp::new(store, config, instance, open_panel_on_start);
     cpui::run_in_background(Options::new("Tact"), app).map_err(|e| e.to_string())
 }
 
@@ -65,7 +73,7 @@ struct TactApp {
     tuner_thock_pct: f32,
     tuner_release_pct: f32,
     key_visual: Arc<Mutex<KeyVisualState>>,
-    popover_visible: Arc<AtomicBool>,
+    ui_visible: Arc<AtomicBool>,
     visibility: PopoverVisibility,
     pending_anchor: Option<TrayAnchor>,
     needs_window_config: bool,
@@ -79,13 +87,20 @@ struct TactApp {
     pump_handle: Option<JoinHandle<()>>,
     _reset_guard: Option<WorkspaceResetGuard>,
     initialized: bool,
+    open_panel_on_start: bool,
+    open_panel_requested: bool,
     popover_opened: bool,
     quit_requested: bool,
     waker: Option<Waker>,
 }
 
 impl TactApp {
-    fn new(store: ConfigStore, config: AppConfig, instance: SingleInstance) -> Self {
+    fn new(
+        store: ConfigStore,
+        config: AppConfig,
+        instance: SingleInstance,
+        open_panel_on_start: bool,
+    ) -> Self {
         let sounds_dir = store.sounds_dir();
         let installed_packs = scan_installed_packs(&sounds_dir);
         let validated_config = sanitize_selection(config, &installed_packs);
@@ -119,7 +134,7 @@ impl TactApp {
             tuner_thock_pct: (params.thock * 100.0).round(),
             tuner_release_pct: (params.release * 100.0).round(),
             key_visual: Arc::new(Mutex::new(KeyVisualState::default())),
-            popover_visible: Arc::new(AtomicBool::new(false)),
+            ui_visible: Arc::new(AtomicBool::new(open_panel_on_start)),
             visibility: PopoverVisibility::default(),
             pending_anchor: None,
             needs_window_config: false,
@@ -133,6 +148,8 @@ impl TactApp {
             pump_handle: None,
             _reset_guard: None,
             initialized: false,
+            open_panel_on_start,
+            open_panel_requested: false,
             popover_opened: false,
             quit_requested: false,
             waker: None,
@@ -168,7 +185,7 @@ impl TactApp {
         let dispatcher = Arc::clone(&self.dispatcher);
         let engine = Arc::clone(&self.engine);
         let key_visual = Arc::clone(&self.key_visual);
-        let popover_visible = Arc::clone(&self.popover_visible);
+        let ui_visible = Arc::clone(&self.ui_visible);
         let ui_waker = waker;
         self.pump_handle = thread::Builder::new()
             .name("tact-event-pump".to_string())
@@ -187,7 +204,7 @@ impl TactApp {
                             if let Some(trigger) = trigger {
                                 engine.play(trigger);
                             }
-                            if popover_visible.load(Ordering::Relaxed) {
+                            if ui_visible.load(Ordering::Relaxed) {
                                 ui_waker.wake();
                             }
                         }
@@ -198,7 +215,7 @@ impl TactApp {
                             if let Ok(mut vis) = key_visual.lock() {
                                 vis.reset();
                             }
-                            if popover_visible.load(Ordering::Relaxed) {
+                            if ui_visible.load(Ordering::Relaxed) {
                                 ui_waker.wake();
                             }
                         }
@@ -330,15 +347,18 @@ impl TactApp {
         }
     }
 
-    fn show_popover_at(&mut self, app: &mut AppControl<'_>, anchor: Option<TrayAnchor>) {
-        set_accessory_activation_policy();
-        self.popover_visible.store(true, Ordering::Relaxed);
+    fn refresh_system_state(&mut self) {
         self.login_status = login_item_status();
         self.installed_packs = scan_installed_packs(&self.store.sounds_dir());
         if let Some(listener) = &mut self.listener {
             listener.recheck_permission();
             self.permission = listener.permission_state();
         }
+    }
+
+    fn show_popover_at(&mut self, app: &mut AppControl<'_>, anchor: Option<TrayAnchor>) {
+        set_accessory_activation_policy();
+        self.refresh_system_state();
         self.pending_anchor = anchor;
         self.needs_window_config = true;
 
@@ -347,7 +367,7 @@ impl TactApp {
             let (x, y) = anchor.map_or((980.0, 28.0), initial_anchor_position);
             app.open_window(
                 win,
-                Options::new("Tact")
+                Options::new("Tact Popover")
                     .size(POPOVER_WIDTH, POPOVER_HEIGHT)
                     .position(x, y)
                     .decorations(false)
@@ -365,12 +385,36 @@ impl TactApp {
     }
 
     fn hide_popover(&mut self, app: &mut AppControl<'_>) {
-        self.popover_visible.store(false, Ordering::Relaxed);
         self.flush_debounced_config();
         app.hide_window(Window::named(POPOVER_WINDOW_KEY));
     }
 
-    fn render_header(&mut self, ui: &mut Ui<'_>) {
+    fn open_panel(&mut self, app: &mut AppControl<'_>) {
+        set_accessory_activation_policy();
+        self.refresh_system_state();
+        if self.visibility.is_visible() {
+            self.visibility.hide();
+            self.hide_popover(app);
+        }
+
+        let panel = Window::named(PANEL_WINDOW_KEY);
+        if app.windows().contains(&panel) {
+            app.show_window(panel);
+            app.focus_window(panel);
+        } else {
+            app.open_window(
+                panel,
+                Options::new("Tact")
+                    .size(380, 670)
+                    .min_size(340, 560)
+                    .resizable(true)
+                    .centered(),
+            );
+        }
+        activate_app();
+    }
+
+    fn render_header(&mut self, ui: &mut Ui<'_>, show_popout: bool) {
         ui.row()
             .w_fill()
             .items_center()
@@ -395,10 +439,23 @@ impl TactApp {
                     }
                 });
 
-                let mut enabled = self.config.enabled;
-                if ui.switch(&mut enabled, "").changed() {
-                    self.set_enabled(enabled);
-                }
+                ui.row().gap(6).items_center().children(|ui| {
+                    if show_popout
+                        && ui
+                            .button("Open Panel")
+                            .ghost()
+                            .small()
+                            .icon(IconName::ExternalLink)
+                            .icon_only()
+                            .clicked()
+                    {
+                        self.open_panel_requested = true;
+                    }
+                    let mut enabled = self.config.enabled;
+                    if ui.switch(&mut enabled, "").changed() {
+                        self.set_enabled(enabled);
+                    }
+                });
             });
     }
 
@@ -811,10 +868,47 @@ fn render_profile_row(
     }
 }
 
+impl TactApp {
+    fn render_controls(&mut self, ui: &mut Ui<'_>, show_popout: bool, quit_requested: &mut bool) {
+        self.render_header(ui, show_popout);
+        self.render_permission_banner(ui);
+        self.render_keyboard_section(ui);
+        self.render_volume_section(ui);
+        ui.separator();
+        self.render_sound_profiles(ui);
+        self.render_switch_tuner(ui);
+        ui.separator();
+        self.render_spatial_and_import(ui);
+        ui.spacer();
+        ui.separator();
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .children(|ui| {
+                ui.text("Local only · Zero telemetry").text_sm().muted();
+                if ui
+                    .button("Quit")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Power)
+                    .clicked()
+                {
+                    *quit_requested = true;
+                }
+            });
+    }
+}
+
 impl App for TactApp {
     fn update(&mut self, app: &mut AppControl<'_>) {
+        let first_init = !self.initialized;
         self.init_runtime(app.waker());
         self.flush_debounced_config();
+
+        if first_init && self.open_panel_on_start {
+            self.open_panel(app);
+        }
 
         if self.quit_requested {
             self.save_config_now();
@@ -823,13 +917,17 @@ impl App for TactApp {
             return;
         }
 
+        if self.open_panel_requested {
+            self.open_panel_requested = false;
+            self.open_panel(app);
+        }
+
         while let Some(perm) = self.perm_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.permission = perm;
         }
 
-        if self.instance.activations().next().is_some() {
-            self.visibility.show(Instant::now());
-            self.show_popover_at(app, None);
+        if app.reopened() || self.instance.activations().next().is_some() {
+            self.open_panel(app);
         }
 
         let events: Vec<TrayEvent> = self
@@ -847,6 +945,9 @@ impl App for TactApp {
                         self.hide_popover(app);
                     }
                 }
+                TrayEvent::OpenPanel => {
+                    self.open_panel(app);
+                }
                 TrayEvent::ToggleEnabled => {
                     self.set_enabled(!self.config.enabled);
                 }
@@ -858,85 +959,93 @@ impl App for TactApp {
                 }
             }
         }
+
+        let panel_open = app.windows().contains(&Window::named(PANEL_WINDOW_KEY));
+        self.ui_visible.store(
+            self.visibility.is_visible() || panel_open,
+            Ordering::Relaxed,
+        );
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        if self.needs_window_config {
-            self.needs_window_config = false;
-            configure_popover_window();
-            set_accessory_activation_policy();
-        }
-        if let Some(anchor) = self.pending_anchor.take()
-            && let Some(monitor) = ui.window_monitor()
-        {
-            let (x, y) =
-                clamp_popover_position(anchor, (POPOVER_WIDTH, POPOVER_HEIGHT), monitor.work_area);
-            ui.set_window_position(x, y);
+        let is_popover = ui.window() == Window::named(POPOVER_WINDOW_KEY);
+
+        if is_popover {
+            if self.needs_window_config {
+                self.needs_window_config = false;
+                configure_popover_window();
+                set_accessory_activation_policy();
+                activate_app();
+                ui.focus_window();
+            }
+            if let Some(anchor) = self.pending_anchor.take()
+                && let Some(monitor) = ui.window_monitor()
+            {
+                let (x, y) = clamp_popover_position(
+                    anchor,
+                    (POPOVER_WIDTH, POPOVER_HEIGHT),
+                    monitor.work_area,
+                );
+                ui.set_window_position(x, y);
+            }
         }
 
         self.handle_file_dialogs_and_drops(ui);
         self.flush_debounced_config();
 
-        let should_hide = ui.key_pressed(Key::Escape)
-            || (!ui.window_focused() && self.visibility.on_focus_lost(Instant::now()));
-        if should_hide {
-            if ui.key_pressed(Key::Escape) {
-                self.visibility.hide();
+        if is_popover {
+            let should_hide = ui.key_pressed(Key::Escape)
+                || (!ui.window_focused() && self.visibility.on_focus_lost(Instant::now()));
+            if should_hide {
+                if ui.key_pressed(Key::Escape) {
+                    self.visibility.hide();
+                }
+                self.save_config_now();
+                ui.hide_window();
+                return;
             }
-            self.popover_visible.store(false, Ordering::Relaxed);
-            self.save_config_now();
-            ui.hide_window();
-            return;
         }
 
         let mut quit_requested = false;
-        ui.column()
-            .size(Sizing::FILL, Sizing::FILL)
-            .p(8)
-            .children(|ui| {
-                ui.column()
-                    .w_fill()
-                    .h_fill()
-                    .bg_surface()
-                    .rounded_lg()
-                    .bordered()
-                    .shadow_lg()
-                    .p(12)
-                    .gap(8)
-                    .children(|ui| {
-                        self.render_header(ui);
-                        self.render_permission_banner(ui);
-                        self.render_keyboard_section(ui);
-                        self.render_volume_section(ui);
-                        ui.separator();
-                        self.render_sound_profiles(ui);
-                        self.render_switch_tuner(ui);
-                        ui.separator();
-                        self.render_spatial_and_import(ui);
-                        ui.spacer();
-                        ui.separator();
-                        ui.row()
-                            .w_fill()
-                            .items_center()
-                            .justify_between()
-                            .children(|ui| {
-                                ui.text("Local only · Zero telemetry").text_sm().muted();
-                                if ui
-                                    .button("Quit")
-                                    .ghost()
-                                    .small()
-                                    .icon(IconName::Power)
-                                    .clicked()
-                                {
-                                    quit_requested = true;
-                                }
-                            });
+        if is_popover {
+            ui.column()
+                .size(Sizing::FILL, Sizing::FILL)
+                .p(8)
+                .children(|ui| {
+                    ui.column()
+                        .w_fill()
+                        .h_fill()
+                        .bg_surface()
+                        .rounded_lg()
+                        .bordered()
+                        .shadow_lg()
+                        .p(12)
+                        .gap(8)
+                        .children(|ui| {
+                            self.render_controls(ui, true, &mut quit_requested);
+                        });
+                });
+        } else {
+            ui.scroll()
+                .size(Sizing::FILL, Sizing::FILL)
+                .bg_surface()
+                .p(16)
+                .children(|ui| {
+                    ui.column().w_fill().gap(10).children(|ui| {
+                        self.render_controls(ui, false, &mut quit_requested);
                     });
-            });
+                });
+        }
+
+        if self.open_panel_requested
+            && let Some(waker) = &self.waker
+        {
+            waker.wake();
+        }
 
         if quit_requested {
             self.quit_requested = true;
-            self.popover_visible.store(false, Ordering::Relaxed);
+            self.ui_visible.store(false, Ordering::Relaxed);
             self.save_config_now();
             self.engine.suspend_now();
             ui.close_window();

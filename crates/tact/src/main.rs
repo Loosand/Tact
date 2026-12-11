@@ -21,7 +21,7 @@ const APP_ID: &str = "io.tact.app";
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
-        return run_gui();
+        return run_gui(true);
     }
 
     match args[0].as_str() {
@@ -29,6 +29,8 @@ fn main() -> ExitCode {
             print_help();
             ExitCode::SUCCESS
         }
+        "--panel" => run_gui(true),
+        "--background" => run_gui(false),
         "--preview" => {
             let target = args.get(1).map(String::as_str).unwrap_or("thock");
             run_preview(target)
@@ -53,7 +55,9 @@ fn print_help() {
     println!(
         "Tact — Native mechanical keyboard typing sound utility\n\n\
          USAGE:\n  \
-           tact                       Launch Tact in the macOS menu bar\n  \
+           tact                       Launch Tact and open the control panel window\n  \
+           tact --background          Launch silently in the macOS menu bar\n  \
+           tact --panel               Open or focus the control panel window\n  \
            tact --headless            Run global CGEventTap audio listener in terminal\n  \
            tact --preview <target>    Audition built-in profile (thock|clicky|typewriter) or pack:<id>\n  \
            tact --import <path>       Import a local Mechvibes folder or .zip archive\n  \
@@ -61,7 +65,7 @@ fn print_help() {
     );
 }
 
-fn run_gui() -> ExitCode {
+fn run_gui(open_panel_on_start: bool) -> ExitCode {
     let Ok(store) = ConfigStore::default_location() else {
         eprintln!("Failed to locate application config directory.");
         return ExitCode::FAILURE;
@@ -76,7 +80,7 @@ fn run_gui() -> ExitCode {
         }
     };
 
-    if let Err(err) = tact_ui::run_app(store, instance) {
+    if let Err(err) = tact_ui::run_app(store, instance, open_panel_on_start) {
         eprintln!("Tact UI failed: {err}");
         return ExitCode::FAILURE;
     }
