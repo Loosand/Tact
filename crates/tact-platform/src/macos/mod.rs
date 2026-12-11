@@ -1,11 +1,13 @@
 //! macOS platform FFI boundary (`CGEventTap`, Accessibility/Input Monitoring, Secure Input).
 
+pub mod audio_device;
 pub mod key_listener;
 pub mod keycode;
 pub mod login_item;
 pub mod permissions;
 pub mod tray;
 
+pub use audio_device::AudioDeviceChangeGuard;
 pub use key_listener::{MacKeyListener, WorkspaceResetGuard};
 pub use login_item::{LoginItemStatus, login_item_status, set_login_item_enabled};
 pub use permissions::{

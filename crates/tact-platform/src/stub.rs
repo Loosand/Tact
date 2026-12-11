@@ -34,6 +34,17 @@ impl WorkspaceResetGuard {
     }
 }
 
+/// No-op audio device change guard for non-macOS targets.
+pub struct AudioDeviceChangeGuard;
+
+impl AudioDeviceChangeGuard {
+    /// Installs a no-op listener.
+    #[must_use]
+    pub fn install(_on_change: impl Fn() + Send + Sync + 'static) -> Self {
+        Self
+    }
+}
+
 /// Detailed breakdown of global key-listening permissions and Secure Input state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputPermissionDetails {

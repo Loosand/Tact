@@ -22,6 +22,22 @@ pub enum Language {
     ZhCn,
 }
 
+/// UI appearance preference persisted in `config.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemePreference {
+    /// Follow macOS Light/Dark appearance.
+    #[default]
+    System,
+    /// Always use light theme.
+    Light,
+    /// Always use dark theme.
+    Dark,
+}
+
+const DEFAULT_RELEASE_VOLUME: f32 = 0.75;
+const DEFAULT_PAN_WIDTH: f32 = 0.85;
+
 /// Persistent user configuration stored locally as `config.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -30,8 +46,18 @@ pub struct AppConfig {
     pub enabled: bool,
     /// Master volume normalized to `0.0..=1.0`.
     pub volume: f32,
+    /// Key-up release sound volume multiplier (`0.0..=1.0`, `0.0` disables release sounds).
+    pub release_volume: f32,
     /// Whether physical key horizontal panning is applied.
     pub spatial_panning: bool,
+    /// Horizontal stereo width multiplier (`0.0..=1.0`).
+    pub pan_width: f32,
+    /// Slightly softens rapid consecutive key presses (`< 65 ms`) so fast typing stays smooth.
+    pub dynamic_softening: bool,
+    /// Highlights frequently pressed keys softly on the mini keyboard.
+    pub show_heatmap: bool,
+    /// UI appearance preference (`system`, `light`, `dark`).
+    pub theme: ThemePreference,
     /// UI language preference (`system`, `en`, `zh-cn`).
     pub language: Language,
     /// Currently selected bundled real-recording pack or imported Mechvibes pack.
@@ -43,7 +69,12 @@ impl Default for AppConfig {
         Self {
             enabled: true,
             volume: 0.75,
+            release_volume: DEFAULT_RELEASE_VOLUME,
             spatial_panning: true,
+            pan_width: DEFAULT_PAN_WIDTH,
+            dynamic_softening: true,
+            show_heatmap: true,
+            theme: ThemePreference::System,
             language: Language::System,
             active_sound: SoundSelection::Bundled(DEFAULT_BUNDLED_PACK_ID.to_string()),
         }
@@ -58,6 +89,16 @@ impl AppConfig {
             self.volume = 0.75;
         }
         self.volume = self.volume.clamp(0.0, 1.0);
+
+        if !self.release_volume.is_finite() {
+            self.release_volume = DEFAULT_RELEASE_VOLUME;
+        }
+        self.release_volume = self.release_volume.clamp(0.0, 1.0);
+
+        if !self.pan_width.is_finite() {
+            self.pan_width = DEFAULT_PAN_WIDTH;
+        }
+        self.pan_width = self.pan_width.clamp(0.0, 1.0);
         self
     }
 }
@@ -212,7 +253,12 @@ mod tests {
         let updated = AppConfig {
             enabled: false,
             volume: 0.42,
+            release_volume: 0.35,
             spatial_panning: false,
+            pan_width: 0.5,
+            dynamic_softening: false,
+            show_heatmap: false,
+            theme: ThemePreference::Dark,
             language: Language::ZhCn,
             active_sound: SoundSelection::Bundled("cherrymx-blue-pbt".to_string()),
         };

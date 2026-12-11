@@ -13,8 +13,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use cpui::{
-    App, AppControl, CursorIcon, FileDialog, FileDialogOutcome, IconName, Key, Options, Sizing,
-    Theme, Ui, Waker, Window,
+    App, AppControl, Appearance, Color, CursorIcon, FileDialog, FileDialogOutcome, IconName, Key,
+    Options, Sizing, Theme, Ui, Waker, Window,
 };
 use cpui_desktop::SingleInstance;
 use tact_audio::{
@@ -24,14 +24,15 @@ use tact_audio::{
 use tact_core::{
     AppConfig, ConfigStore, DEFAULT_BUNDLED_PACK_ID, EventDispatcher, KeyAction, KeyListener,
     Language, ListenerEvent, PermissionState, PhysicalKey, SoundSelection, SoundTrigger,
-    TrayAnchor, TrayEvent, TrayHost,
+    ThemePreference, TrayAnchor, TrayEvent, TrayHost,
 };
 use tact_platform::{
-    LoginItemStatus, PlatformKeyListener, PlatformTrayHost, WorkspaceResetGuard, activate_app,
-    check_input_permission, configure_popover_window, is_secure_input_enabled, login_item_status,
-    open_accessibility_settings, open_external_url, open_input_monitoring_settings,
-    request_accessibility_permission, request_input_permission, reveal_current_app_in_finder,
-    set_accessory_activation_policy, set_login_item_enabled, system_prefers_chinese,
+    AudioDeviceChangeGuard, LoginItemStatus, PlatformKeyListener, PlatformTrayHost,
+    WorkspaceResetGuard, activate_app, check_input_permission, configure_popover_window,
+    is_secure_input_enabled, login_item_status, open_accessibility_settings, open_external_url,
+    open_input_monitoring_settings, request_accessibility_permission, request_input_permission,
+    reveal_current_app_in_finder, set_accessory_activation_policy, set_login_item_enabled,
+    system_prefers_chinese,
 };
 
 use crate::i18n::{Strings, resolve_language};
@@ -47,6 +48,14 @@ const DIALOG_IMPORT_FOLDER: &str = "import_folder";
 const DIALOG_IMPORT_ZIP: &str = "import_zip";
 const CONFIG_DEBOUNCE: Duration = Duration::from_millis(220);
 const MECHVIBES_HUB_URL: &str = "https://mechvibes.com/sound-packs";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ActiveTab {
+    #[default]
+    Sounds,
+    Library,
+    Settings,
+}
 
 struct CommunityPackPlaceholder {
     name: &'static str,
@@ -109,11 +118,14 @@ struct TactApp {
     bundled_packs: Vec<InstalledPack>,
     installed_packs: Vec<InstalledPack>,
     download_candidates: Vec<DownloadPackCandidate>,
-    show_community_hub: bool,
+    active_tab: ActiveTab,
     system_zh: bool,
     permission: PermissionState,
     login_status: LoginItemStatus,
     volume_pct: f32,
+    release_volume_pct: f32,
+    pan_width_pct: f32,
+    theme_applied: Option<ThemePreference>,
     key_visual: Arc<Mutex<KeyVisualState>>,
     ui_visible: Arc<AtomicBool>,
     visibility: PopoverVisibility,
@@ -128,6 +140,7 @@ struct TactApp {
     perm_rx: Option<Receiver<PermissionState>>,
     pump_handle: Option<JoinHandle<()>>,
     _reset_guard: Option<WorkspaceResetGuard>,
+    _audio_device_guard: Option<AudioDeviceChangeGuard>,
     initialized: bool,
     open_panel_on_start: bool,
     open_panel_requested: bool,
@@ -151,17 +164,24 @@ impl TactApp {
         let installed_packs = scan_installed_packs(&sounds_dir);
         let validated_config = sanitize_selection(config, &bundled_packs, &installed_packs);
 
-        let dispatcher = Arc::new(Mutex::new(EventDispatcher::new(
+        let mut disp = EventDispatcher::new(
             validated_config.enabled,
             validated_config.spatial_panning,
             validated_config.volume,
-        )));
+        );
+        disp.set_release_volume(validated_config.release_volume);
+        disp.set_pan_width(validated_config.pan_width);
+        disp.set_dynamic_softening(validated_config.dynamic_softening);
+        let dispatcher = Arc::new(Mutex::new(disp));
+
         let engine = Arc::new(AudioEngine::start(
             bundled_dir.clone(),
             Some(sounds_dir),
             validated_config.active_sound.clone(),
         ));
         let volume_pct = (validated_config.volume * 100.0).round();
+        let release_volume_pct = (validated_config.release_volume * 100.0).round();
+        let pan_width_pct = (validated_config.pan_width * 100.0).round();
         let permission = check_input_permission();
         let login_status = login_item_status();
         let system_zh = system_prefers_chinese();
@@ -175,11 +195,14 @@ impl TactApp {
             bundled_packs,
             installed_packs,
             download_candidates: Vec::new(),
-            show_community_hub: false,
+            active_tab: ActiveTab::Sounds,
             system_zh,
             permission,
             login_status,
             volume_pct,
+            release_volume_pct,
+            pan_width_pct,
+            theme_applied: None,
             key_visual: Arc::new(Mutex::new(KeyVisualState::default())),
             ui_visible: Arc::new(AtomicBool::new(open_panel_on_start)),
             visibility: PopoverVisibility::default(),
@@ -194,6 +217,7 @@ impl TactApp {
             perm_rx: None,
             pump_handle: None,
             _reset_guard: None,
+            _audio_device_guard: None,
             initialized: false,
             open_panel_on_start,
             open_panel_requested: false,
@@ -227,6 +251,11 @@ impl TactApp {
             tray.set_menu_labels(labels);
         }
         self.tray_rx = Some(tray_rx);
+
+        let device_engine = Arc::clone(&self.engine);
+        self._audio_device_guard = Some(AudioDeviceChangeGuard::install(move || {
+            device_engine.reset_output_device();
+        }));
 
         let (listener_tx, listener_rx) = mpsc::channel();
         self._reset_guard = Some(WorkspaceResetGuard::install(listener_tx.clone()));
@@ -289,6 +318,9 @@ impl TactApp {
             d.set_enabled(self.config.enabled);
             d.set_spatial_panning(self.config.spatial_panning);
             d.set_volume(self.config.volume);
+            d.set_release_volume(self.config.release_volume);
+            d.set_pan_width(self.config.pan_width);
+            d.set_dynamic_softening(self.config.dynamic_softening);
         }
         self.engine.set_source(self.config.active_sound.clone());
     }
@@ -330,15 +362,27 @@ impl TactApp {
         self.save_config_now();
     }
 
+    fn set_theme_preference(&mut self, theme: ThemePreference) {
+        if self.config.theme == theme {
+            return;
+        }
+        self.config.theme = theme;
+        self.theme_applied = None;
+        self.save_config_now();
+    }
+
     fn select_sound(&mut self, selection: SoundSelection) {
         self.config.active_sound = selection;
         self.sync_audio_and_dispatcher();
         self.save_config_now();
+        if self.config.enabled {
+            self.audition_key(PhysicalKey::KeyK);
+        }
     }
 
     fn audition_key(&self, key: PhysicalKey) {
         let pan = if self.config.spatial_panning {
-            key.panning()
+            key.panning() * self.config.pan_width
         } else {
             0.0
         };
@@ -390,6 +434,7 @@ impl TactApp {
                 self.select_sound(SoundSelection::CustomPack(id.clone()));
                 let notice = self.strings().imported_notice(&id);
                 self.status_notice = Some((notice, false));
+                self.active_tab = ActiveTab::Sounds;
             }
             Err(err) => {
                 self.status_notice = Some((err, true));
@@ -487,8 +532,8 @@ impl TactApp {
             app.open_window(
                 panel,
                 Options::new("Tact")
-                    .size(380, 670)
-                    .min_size(340, 560)
+                    .size(396, 650)
+                    .min_size(350, 560)
                     .resizable(true)
                     .centered(),
             );
@@ -527,11 +572,12 @@ impl TactApp {
                 ui.row().gap(6).items_center().children(|ui| {
                     if show_popout
                         && ui
-                            .button("Open Panel")
+                            .button(s.tip_popout)
                             .ghost()
                             .small()
                             .icon(IconName::ExternalLink)
                             .icon_only()
+                            .tooltip(s.tip_popout)
                             .clicked()
                     {
                         self.open_panel_requested = true;
@@ -616,19 +662,42 @@ impl TactApp {
             });
     }
 
-    fn render_keyboard_section(&mut self, ui: &mut Ui<'_>) {
-        let clicked_key = if let Ok(mut vis) = self.key_visual.lock() {
-            render_mini_keyboard(ui, &mut vis, self.config.enabled)
-        } else {
-            None
-        };
+    fn render_sounds_tab(&mut self, ui: &mut Ui<'_>, is_popover: bool) {
+        let s = self.strings();
+        let show_heatmap = self.config.show_heatmap;
+        let now = Instant::now();
+        let (clicked_key, total_presses, wpm, peak_wpm) =
+            if let Ok(mut vis) = self.key_visual.lock() {
+                let clicked = render_mini_keyboard(ui, &mut vis, self.config.enabled, show_heatmap);
+                (
+                    clicked,
+                    vis.total_presses(),
+                    vis.current_wpm(now),
+                    vis.peak_wpm(),
+                )
+            } else {
+                (None, 0, 0, 0)
+            };
         if let Some(key) = clicked_key {
             self.audition_key(key);
         }
-    }
 
-    fn render_volume_section(&mut self, ui: &mut Ui<'_>) {
-        let s = self.strings();
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .px(2)
+            .children(|ui| {
+                ui.text(format_args!(
+                    "{}: {} · {}: {} · {}: {}",
+                    s.stat_keys, total_presses, s.stat_wpm, wpm, s.stat_peak, peak_wpm
+                ))
+                .text_sm()
+                .muted()
+                .tabular_nums(true);
+                ui.text(s.tip_keyboard).text_sm().muted();
+            });
+
         let icon = if !self.config.enabled || self.volume_pct <= 0.5 {
             IconName::VolumeOff
         } else if self.volume_pct >= 65.0 {
@@ -636,72 +705,97 @@ impl TactApp {
         } else {
             IconName::Volume
         };
+        let mut toggle_mute = false;
+        ui.row()
+            .w_fill()
+            .px(8)
+            .py(6)
+            .gap(8)
+            .bg_muted()
+            .rounded_md()
+            .bordered()
+            .items_center()
+            .children(|ui| {
+                if ui
+                    .button(s.tip_mute_toggle)
+                    .ghost()
+                    .small()
+                    .icon(icon)
+                    .icon_only()
+                    .tooltip(s.tip_mute_toggle)
+                    .clicked()
+                {
+                    toggle_mute = true;
+                }
+                if ui
+                    .slider(&mut self.volume_pct, 0.0_f32..=100.0)
+                    .step(1.0)
+                    .changed()
+                {
+                    self.config.volume = (self.volume_pct / 100.0).clamp(0.0, 1.0);
+                    self.sync_audio_and_dispatcher();
+                    self.config_dirty_at = Some(Instant::now());
+                }
+                ui.text(format_args!("{:.0}%", self.volume_pct))
+                    .text_sm()
+                    .muted()
+                    .tabular_nums(true)
+                    .w(36);
+            });
+        if toggle_mute {
+            self.set_enabled(!self.config.enabled);
+        }
 
-        ui.column().w_fill().gap(6).children(|ui| {
-            ui.row()
-                .w_fill()
-                .items_center()
-                .justify_between()
-                .children(|ui| {
-                    ui.row().gap(6).items_center().children(|ui| {
-                        ui.icon(icon);
-                        ui.text(s.volume_label).text_sm();
-                    });
-                    ui.text(format_args!("{:.0}%", self.volume_pct))
-                        .text_sm()
-                        .muted()
-                        .tabular_nums(true);
-                });
-            if ui
-                .slider(&mut self.volume_pct, 0.0_f32..=100.0)
-                .step(1.0)
-                .changed()
-            {
-                self.config.volume = (self.volume_pct / 100.0).clamp(0.0, 1.0);
-                self.sync_audio_and_dispatcher();
-                self.config_dirty_at = Some(Instant::now());
-            }
-        });
-    }
-
-    fn render_sound_profiles(&mut self, ui: &mut Ui<'_>, is_popover: bool) {
         let s = self.strings();
         let theme = ui.theme();
         let mut pending_action: Option<(SoundSelection, RowAction)> = None;
-        let list_h = if is_popover { 180.0 } else { 230.0 };
+        let list_h = if is_popover { 225.0 } else { 285.0 };
 
-        ui.column().w_fill().gap(6).children(|ui| {
-            ui.text(s.sound_profiles_label).text_sm().muted();
-
-            ui.scroll().w_fill().h(list_h).children(|ui| {
-                ui.column().w_fill().gap(5).children(|ui| {
-                    for pack in &self.bundled_packs {
-                        let sel = SoundSelection::Bundled(pack.id.clone());
-                        let is_selected = self.config.active_sound == sel;
-                        if let Some(act) = render_profile_row(
-                            ui,
-                            &theme,
-                            &pack.name,
-                            s.bundled_pack_subtitle,
-                            is_selected,
-                            false,
-                        ) {
-                            pending_action = Some((sel, act));
-                        }
+        ui.scroll().w_fill().h(list_h).children(|ui| {
+            ui.column().w_fill().gap(6).children(|ui| {
+                ui.text(s.group_bundled).text_sm().muted();
+                for pack in &self.bundled_packs {
+                    let sel = SoundSelection::Bundled(pack.id.clone());
+                    let is_selected = self.config.active_sound == sel;
+                    if let Some(act) = render_profile_row(
+                        ui,
+                        &theme,
+                        &pack.name,
+                        s.bundled_pack_subtitle,
+                        is_selected,
+                        false,
+                        s.tip_preview,
+                        s.tip_remove,
+                    ) {
+                        pending_action = Some((sel, act));
                     }
+                }
 
+                ui.row().pt(4).w_fill().children(|ui| {
+                    ui.text(s.group_custom).text_sm().muted();
+                });
+                if self.installed_packs.is_empty() {
+                    ui.text(s.empty_custom_hint).text_sm().muted();
+                } else {
                     for pack in &self.installed_packs {
                         let sel = SoundSelection::CustomPack(pack.id.clone());
                         let is_selected = self.config.active_sound == sel;
                         let subtitle =
                             s.author_subtitle(pack.author.as_deref(), s.custom_pack_fallback);
-                        if let Some(act) =
-                            render_profile_row(ui, &theme, &pack.name, &subtitle, is_selected, true)
-                        {
+                        if let Some(act) = render_profile_row(
+                            ui,
+                            &theme,
+                            &pack.name,
+                            &subtitle,
+                            is_selected,
+                            true,
+                            s.tip_preview,
+                            s.tip_remove,
+                        ) {
                             pending_action = Some((sel, act));
                         }
                     }
-                });
+                }
             });
         });
 
@@ -718,160 +812,127 @@ impl TactApp {
         }
     }
 
-    fn render_spatial_and_import(&mut self, ui: &mut Ui<'_>) {
+    fn render_library_tab(&mut self, ui: &mut Ui<'_>, is_popover: bool) {
         let s = self.strings();
-
-        ui.row()
-            .w_fill()
-            .items_center()
-            .justify_between()
-            .children(|ui| {
-                ui.row().gap(6).items_center().children(|ui| {
-                    ui.icon(IconName::Headphones);
-                    ui.text(s.spatial_panning).text_sm();
-                });
-                let mut pan = self.config.spatial_panning;
-                if ui.switch(&mut pan, "").changed() {
-                    self.config.spatial_panning = pan;
-                    self.sync_audio_and_dispatcher();
-                    self.save_config_now();
-                }
-            });
-
-        ui.row()
-            .w_fill()
-            .items_center()
-            .justify_between()
-            .children(|ui| {
-                ui.text(s.launch_at_login).text_sm();
-                if self.login_status == LoginItemStatus::Unavailable {
-                    ui.text(s.login_app_only).text_sm().muted();
-                } else {
-                    let mut login_enabled = self.login_status == LoginItemStatus::Enabled;
-                    if ui.switch(&mut login_enabled, "").changed() {
-                        match set_login_item_enabled(login_enabled) {
-                            Ok(status) => {
-                                self.login_status = status;
-                                if status == LoginItemStatus::RequiresApproval {
-                                    self.status_notice =
-                                        Some((s.login_approve_notice.to_string(), false));
-                                }
-                            }
-                            Err(err) => {
-                                self.status_notice = Some((err, true));
-                            }
-                        }
-                    }
-                }
-            });
-
-        let mut selected_lang: Option<Language> = None;
-        let current_lang = self.config.language;
-        ui.row()
-            .w_fill()
-            .items_center()
-            .justify_between()
-            .children(|ui| {
-                ui.text(s.language_label).text_sm();
-                ui.row().gap(4).items_center().children(|ui| {
-                    for (lang, label) in [
-                        (Language::System, s.lang_auto),
-                        (Language::ZhCn, s.lang_zh),
-                        (Language::En, s.lang_en),
-                    ] {
-                        let btn = ui.button(label).small();
-                        let clicked = if current_lang == lang {
-                            btn.primary().clicked()
-                        } else {
-                            btn.outline().clicked()
-                        };
-                        if clicked {
-                            selected_lang = Some(lang);
-                        }
-                    }
-                });
-            });
-        if let Some(lang) = selected_lang {
-            self.set_language(lang);
-        }
-
-        let s = self.strings();
-        if ui.files_hovering() {
-            let accent = ui.theme().accent;
-            ui.row()
-                .w_fill()
-                .p(8)
-                .bg_muted()
-                .rounded_md()
-                .border(1, accent)
-                .children(|ui| {
-                    ui.text(s.drop_hint).text_sm();
-                });
-        }
+        let accent = ui.theme().accent;
+        let drop_border = if ui.files_hovering() {
+            accent
+        } else {
+            ui.theme().border
+        };
+        let scroll_h = if is_popover { 395.0 } else { 455.0 };
 
         let mut scan_clicked = false;
         let mut pending_import: Option<PathBuf> = None;
-        ui.column().w_fill().gap(6).children(|ui| {
-            ui.row().w_fill().gap(8).children(|ui| {
-                if ui
-                    .button(s.btn_import_folder)
-                    .outline()
-                    .small()
-                    .w(Sizing::FILL)
-                    .icon(IconName::FolderOpen)
-                    .clicked()
-                {
-                    self.visibility.set_file_dialog_open(true);
-                    ui.show_file_dialog(
-                        DIALOG_IMPORT_FOLDER,
-                        FileDialog::open_folder().title(s.dialog_folder_title),
-                    );
-                }
-                if ui
-                    .button(s.btn_import_zip)
-                    .outline()
-                    .small()
-                    .w(Sizing::FILL)
-                    .icon(IconName::FileArchive)
-                    .clicked()
-                {
-                    self.visibility.set_file_dialog_open(true);
-                    ui.show_file_dialog(
-                        DIALOG_IMPORT_ZIP,
-                        FileDialog::open_file()
-                            .title(s.dialog_zip_title)
-                            .filter("Mechvibes Pack", &["zip"]),
-                    );
-                }
-            });
 
-            ui.row().w_fill().gap(8).children(|ui| {
-                if ui
-                    .button(s.btn_sound_hub)
-                    .outline()
-                    .small()
-                    .w(Sizing::FILL)
-                    .icon(IconName::ExternalLink)
-                    .clicked()
-                {
-                    self.show_community_hub = !self.show_community_hub;
-                }
-                if ui
-                    .button(s.btn_scan_downloads)
-                    .outline()
-                    .small()
-                    .w(Sizing::FILL)
-                    .icon(IconName::Refresh)
-                    .clicked()
-                {
-                    scan_clicked = true;
-                }
-            });
-
-            if self.show_community_hub {
+        ui.scroll().w_fill().h(scroll_h).children(|ui| {
+            ui.column().w_fill().gap(8).children(|ui| {
                 ui.column()
                     .w_fill()
-                    .p(8)
+                    .p(10)
+                    .gap(6)
+                    .bg_muted()
+                    .rounded_md()
+                    .border(1, drop_border)
+                    .children(|ui| {
+                        ui.text(if ui.files_hovering() {
+                            s.drop_hint
+                        } else {
+                            s.library_drop_title
+                        })
+                        .text_sm();
+                        ui.text(s.library_drop_sub).text_sm().muted();
+                        ui.row().w_fill().gap(8).children(|ui| {
+                            if ui
+                                .button(s.btn_import_folder)
+                                .outline()
+                                .small()
+                                .w(Sizing::FILL)
+                                .icon(IconName::FolderOpen)
+                                .clicked()
+                            {
+                                self.visibility.set_file_dialog_open(true);
+                                ui.show_file_dialog(
+                                    DIALOG_IMPORT_FOLDER,
+                                    FileDialog::open_folder().title(s.dialog_folder_title),
+                                );
+                            }
+                            if ui
+                                .button(s.btn_import_zip)
+                                .outline()
+                                .small()
+                                .w(Sizing::FILL)
+                                .icon(IconName::FileArchive)
+                                .clicked()
+                            {
+                                self.visibility.set_file_dialog_open(true);
+                                ui.show_file_dialog(
+                                    DIALOG_IMPORT_ZIP,
+                                    FileDialog::open_file()
+                                        .title(s.dialog_zip_title)
+                                        .filter("Mechvibes Pack", &["zip"]),
+                                );
+                            }
+                        });
+                    });
+
+                ui.column()
+                    .w_fill()
+                    .p(10)
+                    .gap(6)
+                    .bg_muted()
+                    .rounded_md()
+                    .bordered()
+                    .children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.text(s.ready_in_downloads).text_sm();
+                                if ui
+                                    .button(s.btn_scan_downloads)
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::Refresh)
+                                    .clicked()
+                                {
+                                    scan_clicked = true;
+                                }
+                            });
+
+                        if self.download_candidates.is_empty() {
+                            ui.text(s.no_downloads_found).text_sm().muted();
+                        } else {
+                            for cand in self.download_candidates.iter().take(4) {
+                                ui.row()
+                                    .w_fill()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(6)
+                                    .children(|ui| {
+                                        ui.column().w(Sizing::FILL).gap(1).children(|ui| {
+                                            ui.text(&cand.display_name).text_sm();
+                                            let fallback = if cand.is_zip {
+                                                s.archive_sub
+                                            } else {
+                                                s.folder_sub
+                                            };
+                                            let sub =
+                                                s.author_subtitle(cand.author.as_deref(), fallback);
+                                            ui.text(sub).text_sm().muted();
+                                        });
+                                        if ui.button(s.btn_import).primary().small().clicked() {
+                                            pending_import = Some(cand.path.clone());
+                                        }
+                                    });
+                            }
+                        }
+                    });
+
+                ui.column()
+                    .w_fill()
+                    .p(10)
                     .gap(5)
                     .bg_muted()
                     .rounded_md()
@@ -925,52 +986,7 @@ impl TactApp {
                                 });
                         }
                     });
-            }
-
-            if !self.download_candidates.is_empty() {
-                ui.column()
-                    .w_fill()
-                    .p(8)
-                    .gap(4)
-                    .bg_muted()
-                    .rounded_md()
-                    .bordered()
-                    .children(|ui| {
-                        ui.text(s.ready_in_downloads).text_sm();
-                        for cand in self.download_candidates.iter().take(3) {
-                            ui.row()
-                                .w_fill()
-                                .items_center()
-                                .justify_between()
-                                .gap(6)
-                                .children(|ui| {
-                                    ui.column().w(Sizing::FILL).gap(1).children(|ui| {
-                                        ui.text(&cand.display_name).text_sm();
-                                        let fallback = if cand.is_zip {
-                                            s.archive_sub
-                                        } else {
-                                            s.folder_sub
-                                        };
-                                        let sub =
-                                            s.author_subtitle(cand.author.as_deref(), fallback);
-                                        ui.text(sub).text_sm().muted();
-                                    });
-                                    if ui.button(s.btn_import).primary().small().clicked() {
-                                        pending_import = Some(cand.path.clone());
-                                    }
-                                });
-                        }
-                    });
-            }
-
-            if let Some((msg, is_err)) = &self.status_notice {
-                let danger = ui.theme().danger;
-                if *is_err {
-                    ui.text(msg).text_sm().text_color(danger);
-                } else {
-                    ui.text(msg).text_sm().muted();
-                }
-            }
+            });
         });
 
         if scan_clicked {
@@ -985,6 +1001,270 @@ impl TactApp {
         }
         if let Some(path) = pending_import {
             self.handle_import_path(&path);
+        }
+    }
+
+    fn render_settings_tab(&mut self, ui: &mut Ui<'_>, is_popover: bool) {
+        let s = self.strings();
+        let scroll_h = if is_popover { 395.0 } else { 455.0 };
+        let mut selected_theme: Option<ThemePreference> = None;
+        let mut selected_lang: Option<Language> = None;
+        let mut reset_stats_clicked = false;
+        let total_presses = self.key_visual.lock().map_or(0, |vis| vis.total_presses());
+
+        ui.scroll().w_fill().h(scroll_h).children(|ui| {
+            ui.column().w_fill().gap(8).children(|ui| {
+                // Audio & Feel card
+                ui.column()
+                    .w_fill()
+                    .p(10)
+                    .gap(7)
+                    .bg_muted()
+                    .rounded_md()
+                    .bordered()
+                    .children(|ui| {
+                        ui.text(s.section_audio).text_sm();
+
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.row().gap(6).items_center().children(|ui| {
+                                    ui.icon(IconName::Headphones);
+                                    ui.text(s.spatial_panning).text_sm().muted();
+                                });
+                                let mut pan = self.config.spatial_panning;
+                                if ui.switch(&mut pan, "").changed() {
+                                    self.config.spatial_panning = pan;
+                                    self.sync_audio_and_dispatcher();
+                                    self.save_config_now();
+                                }
+                            });
+
+                        if self.config.spatial_panning {
+                            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                ui.text(s.stereo_width).text_sm().muted().w(84);
+                                if ui
+                                    .slider(&mut self.pan_width_pct, 0.0_f32..=100.0)
+                                    .step(5.0)
+                                    .changed()
+                                {
+                                    self.config.pan_width =
+                                        (self.pan_width_pct / 100.0).clamp(0.0, 1.0);
+                                    self.sync_audio_and_dispatcher();
+                                    self.config_dirty_at = Some(Instant::now());
+                                }
+                                ui.text(format_args!("{:.0}%", self.pan_width_pct))
+                                    .text_sm()
+                                    .muted()
+                                    .tabular_nums(true)
+                                    .w(36);
+                            });
+                        }
+
+                        ui.row().w_fill().gap(8).items_center().children(|ui| {
+                            ui.text(s.release_volume).text_sm().muted().w(84);
+                            if ui
+                                .slider(&mut self.release_volume_pct, 0.0_f32..=100.0)
+                                .step(5.0)
+                                .changed()
+                            {
+                                self.config.release_volume =
+                                    (self.release_volume_pct / 100.0).clamp(0.0, 1.0);
+                                self.sync_audio_and_dispatcher();
+                                self.config_dirty_at = Some(Instant::now());
+                            }
+                            if self.release_volume_pct <= 1.0 {
+                                ui.text(s.release_off).text_sm().muted().w(36);
+                            } else {
+                                ui.text(format_args!("{:.0}%", self.release_volume_pct))
+                                    .text_sm()
+                                    .muted()
+                                    .tabular_nums(true)
+                                    .w(36);
+                            }
+                        });
+
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.text(s.dynamic_softening).text_sm().muted();
+                                let mut soft = self.config.dynamic_softening;
+                                if ui.switch(&mut soft, "").changed() {
+                                    self.config.dynamic_softening = soft;
+                                    self.sync_audio_and_dispatcher();
+                                    self.save_config_now();
+                                }
+                            });
+                    });
+
+                // Keyboard & Stats card
+                ui.column()
+                    .w_fill()
+                    .p(10)
+                    .gap(7)
+                    .bg_muted()
+                    .rounded_md()
+                    .bordered()
+                    .children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.text(s.section_visuals).text_sm();
+                                if ui
+                                    .button(s.btn_reset_stats)
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Refresh)
+                                    .clicked()
+                                {
+                                    reset_stats_clicked = true;
+                                }
+                            });
+
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.text(s.key_heatmap).text_sm().muted();
+                                let mut heatmap = self.config.show_heatmap;
+                                if ui.switch(&mut heatmap, "").changed() {
+                                    self.config.show_heatmap = heatmap;
+                                    self.save_config_now();
+                                }
+                            });
+
+                        ui.text(format_args!("{}: {total_presses}", s.stat_keys))
+                            .text_sm()
+                            .muted()
+                            .tabular_nums(true);
+                    });
+
+                // General card
+                let current_theme = self.config.theme;
+                let current_lang = self.config.language;
+                ui.column()
+                    .w_fill()
+                    .p(10)
+                    .gap(7)
+                    .bg_muted()
+                    .rounded_md()
+                    .bordered()
+                    .children(|ui| {
+                        ui.text(s.section_general).text_sm();
+
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.text(s.appearance_label).text_sm().muted();
+                                ui.row().gap(4).items_center().children(|ui| {
+                                    for (pref, label) in [
+                                        (ThemePreference::System, s.theme_system),
+                                        (ThemePreference::Light, s.theme_light),
+                                        (ThemePreference::Dark, s.theme_dark),
+                                    ] {
+                                        let btn = ui.button(label).small();
+                                        let clicked = if current_theme == pref {
+                                            btn.primary().clicked()
+                                        } else {
+                                            btn.outline().clicked()
+                                        };
+                                        if clicked {
+                                            selected_theme = Some(pref);
+                                        }
+                                    }
+                                });
+                            });
+
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.text(s.language_label).text_sm().muted();
+                                ui.row().gap(4).items_center().children(|ui| {
+                                    for (lang, label) in [
+                                        (Language::System, s.lang_auto),
+                                        (Language::ZhCn, s.lang_zh),
+                                        (Language::En, s.lang_en),
+                                    ] {
+                                        let btn = ui.button(label).small();
+                                        let clicked = if current_lang == lang {
+                                            btn.primary().clicked()
+                                        } else {
+                                            btn.outline().clicked()
+                                        };
+                                        if clicked {
+                                            selected_lang = Some(lang);
+                                        }
+                                    }
+                                });
+                            });
+
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.text(s.launch_at_login).text_sm().muted();
+                                if self.login_status == LoginItemStatus::Unavailable {
+                                    ui.text(s.login_app_only).text_sm().muted();
+                                } else {
+                                    let mut login_enabled =
+                                        self.login_status == LoginItemStatus::Enabled;
+                                    if ui.switch(&mut login_enabled, "").changed() {
+                                        match set_login_item_enabled(login_enabled) {
+                                            Ok(status) => {
+                                                self.login_status = status;
+                                                if status == LoginItemStatus::RequiresApproval {
+                                                    self.status_notice = Some((
+                                                        s.login_approve_notice.to_string(),
+                                                        false,
+                                                    ));
+                                                }
+                                            }
+                                            Err(err) => {
+                                                self.status_notice = Some((err, true));
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                    });
+
+                // About & Licenses card
+                ui.column()
+                    .w_fill()
+                    .p(10)
+                    .gap(4)
+                    .bg_muted()
+                    .rounded_md()
+                    .bordered()
+                    .children(|ui| {
+                        ui.text(s.section_about).text_sm();
+                        ui.text("Tact v0.1.0").text_sm().muted();
+                        ui.text(s.about_privacy).text_sm().muted();
+                        ui.text(s.about_credits).text_sm().muted();
+                    });
+            });
+        });
+
+        if reset_stats_clicked && let Ok(mut vis) = self.key_visual.lock() {
+            vis.reset_stats();
+        }
+        if let Some(theme) = selected_theme {
+            self.set_theme_preference(theme);
+        }
+        if let Some(lang) = selected_lang {
+            self.set_language(lang);
         }
     }
 
@@ -1014,6 +1294,7 @@ enum RowAction {
     Remove,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_profile_row(
     ui: &mut Ui<'_>,
     theme: &Theme,
@@ -1021,6 +1302,8 @@ fn render_profile_row(
     subtitle: &str,
     selected: bool,
     removable: bool,
+    tip_preview: &str,
+    tip_remove: &str,
 ) -> Option<RowAction> {
     let mut row = ui
         .row()
@@ -1046,22 +1329,24 @@ fn render_profile_row(
         let mut r_clicked = false;
         ui.row().gap(2).items_center().children(|ui| {
             if ui
-                .button("Preview")
+                .button(tip_preview)
                 .ghost()
                 .small()
                 .icon(IconName::Play)
                 .icon_only()
+                .tooltip(tip_preview)
                 .clicked()
             {
                 p_clicked = true;
             }
             if removable
                 && ui
-                    .button("Remove")
+                    .button(tip_remove)
                     .ghost()
                     .small()
                     .icon(IconName::Trash)
                     .icon_only()
+                    .tooltip(tip_remove)
                     .clicked()
             {
                 r_clicked = true;
@@ -1085,15 +1370,33 @@ fn render_profile_row(
 }
 
 impl TactApp {
-    fn render_controls(&mut self, ui: &mut Ui<'_>, show_popout: bool, quit_requested: &mut bool) {
-        self.render_header(ui, show_popout);
+    fn render_controls(&mut self, ui: &mut Ui<'_>, is_popover: bool, quit_requested: &mut bool) {
+        self.render_header(ui, is_popover);
         self.render_permission_banner(ui);
-        self.render_keyboard_section(ui);
-        self.render_volume_section(ui);
-        ui.separator();
-        self.render_sound_profiles(ui, show_popout);
-        ui.separator();
-        self.render_spatial_and_import(ui);
+
+        let s = self.strings();
+        let tab_items = [
+            (ActiveTab::Sounds, s.tab_sounds),
+            (ActiveTab::Library, s.tab_library),
+            (ActiveTab::Settings, s.tab_settings),
+        ];
+        ui.tabs(&mut self.active_tab, &tab_items).line();
+
+        match self.active_tab {
+            ActiveTab::Sounds => self.render_sounds_tab(ui, is_popover),
+            ActiveTab::Library => self.render_library_tab(ui, is_popover),
+            ActiveTab::Settings => self.render_settings_tab(ui, is_popover),
+        }
+
+        if let Some((msg, is_err)) = &self.status_notice {
+            let danger = ui.theme().danger;
+            if *is_err {
+                ui.text(msg).text_sm().text_color(danger);
+            } else {
+                ui.text(msg).text_sm().muted();
+            }
+        }
+
         ui.spacer();
         ui.separator();
         let s = self.strings();
@@ -1184,6 +1487,19 @@ impl App for TactApp {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if self.theme_applied != Some(self.config.theme) {
+            self.theme_applied = Some(self.config.theme);
+            let light = Theme::light().with_accent(Color::hex(0xD97706));
+            let dark = Theme::dark().with_accent(Color::hex(0xF59E0B));
+            ui.set_themes(light, dark);
+            let appearance = match self.config.theme {
+                ThemePreference::System => Appearance::System,
+                ThemePreference::Light => Appearance::Light,
+                ThemePreference::Dark => Appearance::Dark,
+            };
+            ui.set_appearance(appearance);
+        }
+
         let is_popover = ui.window() == Window::named(POPOVER_WINDOW_KEY);
 
         if is_popover {
@@ -1228,7 +1544,7 @@ impl App for TactApp {
                 .size(Sizing::FILL, Sizing::FILL)
                 .p(8)
                 .children(|ui| {
-                    ui.scroll()
+                    ui.column()
                         .w_fill()
                         .h_fill()
                         .bg_surface()
@@ -1236,10 +1552,9 @@ impl App for TactApp {
                         .bordered()
                         .shadow_lg()
                         .p(12)
+                        .gap(8)
                         .children(|ui| {
-                            ui.column().w_fill().gap(8).children(|ui| {
-                                self.render_controls(ui, true, &mut quit_requested);
-                            });
+                            self.render_controls(ui, true, &mut quit_requested);
                         });
                 });
         } else {

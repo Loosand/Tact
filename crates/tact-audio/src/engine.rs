@@ -18,6 +18,7 @@ use crate::mechvibes::MechvibesPack;
 pub const IDLE_SUSPEND_AFTER: Duration = Duration::from_secs(30);
 
 const FADE_OUT_MS: u64 = 30;
+const INIT_RETRY_COOLDOWN: Duration = Duration::from_secs(2);
 
 /// Current audio stream lifecycle state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,7 @@ enum AudioCommand {
         volume: f32,
         spatial_panning: bool,
     },
+    ResetDevice,
     SuspendNow,
     Shutdown,
 }
@@ -104,6 +106,11 @@ impl AudioEngine {
     pub fn suspend_now(&self) {
         let _ = self.tx.send(AudioCommand::SuspendNow);
     }
+
+    /// Drops the current output stream so the next sound binds to the new default audio device.
+    pub fn reset_output_device(&self) {
+        let _ = self.tx.send(AudioCommand::ResetDevice);
+    }
 }
 
 impl Drop for AudioEngine {
@@ -117,7 +124,7 @@ impl Drop for AudioEngine {
 
 struct WorkerState {
     manager: Option<AudioManager<DefaultBackend>>,
-    audio_unavailable: bool,
+    last_init_error: Option<Instant>,
     last_activity: Option<Instant>,
     loaded_pack: Option<(SoundSelection, MechvibesPack)>,
     active_selection: SoundSelection,
@@ -134,7 +141,7 @@ impl WorkerState {
     ) -> Self {
         let mut state = Self {
             manager: None,
-            audio_unavailable: false,
+            last_init_error: None,
             last_activity: None,
             loaded_pack: None,
             active_selection: initial_selection.clone(),
@@ -150,20 +157,29 @@ impl WorkerState {
         if self.manager.is_some() {
             return true;
         }
-        if self.audio_unavailable {
+        if let Some(err_at) = self.last_init_error
+            && err_at.elapsed() < INIT_RETRY_COOLDOWN
+        {
             return false;
         }
         match AudioManager::<DefaultBackend>::new(AudioManagerSettings::default()) {
             Ok(manager) => {
                 self.manager = Some(manager);
+                self.last_init_error = None;
                 self.last_activity = Some(Instant::now());
                 true
             }
             Err(_) => {
-                self.audio_unavailable = true;
+                self.last_init_error = Some(Instant::now());
                 false
             }
         }
+    }
+
+    fn reset_device(&mut self) {
+        self.manager = None;
+        self.last_activity = None;
+        self.last_init_error = None;
     }
 
     fn suspend_stream(&mut self) {
@@ -264,9 +280,14 @@ impl WorkerState {
             .playback_rate(PlaybackRate(1.0 + pitch_jitter))
             .panning(Panning(trigger.pan.clamp(-1.0, 1.0)));
 
-        if let Some(manager) = &mut self.manager {
-            let _ = manager.play(configured);
+        let play_ok = self
+            .manager
+            .as_mut()
+            .is_some_and(|manager| manager.play(configured).is_ok());
+        if play_ok {
             self.last_activity = Some(Instant::now());
+        } else {
+            self.reset_device();
         }
     }
 
@@ -361,6 +382,7 @@ fn run_audio_worker(
             }) => {
                 pending_cmd = state.run_cadence_preview(&rx, selection, volume, spatial_panning);
             }
+            Ok(AudioCommand::ResetDevice) => state.reset_device(),
             Ok(AudioCommand::SuspendNow) => state.suspend_stream(),
             Ok(AudioCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
                 state.suspend_stream();
@@ -391,5 +413,10 @@ mod tests {
         assert!(sample.is_some());
         state.suspend_stream();
         assert!(state.manager.is_none());
+
+        state.last_init_error = Some(Instant::now());
+        state.reset_device();
+        assert!(state.manager.is_none());
+        assert!(state.last_init_error.is_none());
     }
 }

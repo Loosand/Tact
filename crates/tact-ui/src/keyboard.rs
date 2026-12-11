@@ -1,6 +1,6 @@
 //! Live 65% vector mechanical keyboard visualizer rendered on `cpui::Ui::canvas`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use cpui::{CursorIcon, Rect, Sizing, Ui};
@@ -9,7 +9,8 @@ use tact_core::{KeyAction, PhysicalKey};
 const TOTAL_UNITS_X: f32 = 16.0;
 const TOTAL_ROWS: usize = 5;
 const GLOW_DECAY: Duration = Duration::from_millis(190);
-const CANVAS_HEIGHT: f32 = 96.0;
+const WPM_WINDOW: Duration = Duration::from_secs(10);
+const CANVAS_HEIGHT: f32 = 98.0;
 const CHASSIS_PAD: f32 = 5.0;
 const KEY_GAP: f32 = 2.0;
 
@@ -513,21 +514,50 @@ pub const LAYOUT_65: &[KeyCap] = &[
     },
 ];
 
-/// Tracks currently pressed keys and decaying glow timestamps for the mini keyboard UI.
+/// Tracks pressed keys, glow decay, heatmap counts, and local WPM (no text recorded).
 #[derive(Debug, Default)]
 pub struct KeyVisualState {
     pressed: HashSet<PhysicalKey>,
     glow: HashMap<PhysicalKey, Instant>,
+    key_counts: HashMap<PhysicalKey, u32>,
+    max_key_count: u32,
+    total_presses: u64,
+    recent_downs: VecDeque<Instant>,
+    peak_wpm: u32,
+    last_rect: Option<Rect>,
 }
 
 impl KeyVisualState {
-    /// Updates visual state for a physical key press or release.
+    fn wpm_from_count(count_in_10s: usize) -> u32 {
+        // 5 keystrokes ~ 1 word across a 10-second sliding window (x6 -> per minute).
+        ((count_in_10s as u64 * 6) / 5) as u32
+    }
+
+    fn prune_recent(&mut self, now: Instant) {
+        while let Some(&front) = self.recent_downs.front() {
+            if now.saturating_duration_since(front) > WPM_WINDOW {
+                self.recent_downs.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Updates visual state and session keystroke telemetry for a physical key event.
     pub fn on_event(&mut self, key: PhysicalKey, action: KeyAction, now: Instant) {
         let mapped = map_to_65_visual(key);
         match action {
             KeyAction::Down => {
                 self.pressed.insert(mapped);
                 self.glow.insert(mapped, now);
+                self.total_presses = self.total_presses.saturating_add(1);
+                let count = self.key_counts.entry(mapped).or_insert(0);
+                *count = count.saturating_add(1);
+                self.max_key_count = self.max_key_count.max(*count);
+                self.recent_downs.push_back(now);
+                self.prune_recent(now);
+                let wpm = Self::wpm_from_count(self.recent_downs.len());
+                self.peak_wpm = self.peak_wpm.max(wpm);
             }
             KeyAction::Up => {
                 self.pressed.remove(&mapped);
@@ -544,6 +574,46 @@ impl KeyVisualState {
     /// Clears all pressed keys (for example across app switches or lock screen).
     pub fn reset(&mut self) {
         self.pressed.clear();
+    }
+
+    /// Resets session keystroke count, WPM history, and heatmap intensities.
+    pub fn reset_stats(&mut self) {
+        self.key_counts.clear();
+        self.max_key_count = 0;
+        self.total_presses = 0;
+        self.recent_downs.clear();
+        self.peak_wpm = 0;
+    }
+
+    /// Returns total physical key presses observed in the current session.
+    #[must_use]
+    pub const fn total_presses(&self) -> u64 {
+        self.total_presses
+    }
+
+    /// Returns current typing speed in words per minute over the last 10 seconds.
+    pub fn current_wpm(&mut self, now: Instant) -> u32 {
+        self.prune_recent(now);
+        Self::wpm_from_count(self.recent_downs.len())
+    }
+
+    /// Returns peak WPM reached in the current session.
+    #[must_use]
+    pub const fn peak_wpm(&self) -> u32 {
+        self.peak_wpm
+    }
+
+    /// Returns normalized heatmap intensity (`0.0..=1.0`) for `key`.
+    #[must_use]
+    pub fn heat_for(&self, key: PhysicalKey) -> f32 {
+        if self.max_key_count == 0 {
+            return 0.0;
+        }
+        let count = self.key_counts.get(&key).copied().unwrap_or(0);
+        if count == 0 {
+            return 0.0;
+        }
+        (count as f32 / self.max_key_count as f32).sqrt()
     }
 
     /// Drops expired glow entries and returns `(is_pressed, glow_0_to_1)` for `key`.
@@ -612,26 +682,45 @@ pub fn render_mini_keyboard(
     ui: &mut Ui<'_>,
     visual: &mut KeyVisualState,
     enabled: bool,
+    show_heatmap: bool,
 ) -> Option<PhysicalKey> {
     let now = Instant::now();
     let pointer = ui.pointer();
     let needs_repaint = visual.prune_and_needs_repaint(now);
+    let hovered_key = pointer.and_then(|(px, py)| {
+        visual
+            .last_rect
+            .filter(|r| r.contains(px, py))
+            .and_then(|r| hit_test_key((r.w, r.h), (px - r.x, py - r.y)))
+    });
 
     let resp = ui.canvas(Sizing::FILL, CANVAS_HEIGHT).paint(|p| {
         let size = p.size();
         let theme = *p.theme();
-        let chassis_bg = theme.muted.mix(theme.background, 0.35);
+        let chassis_bg = theme.muted.mix(theme.background, 0.42);
         let chassis_border = theme.border;
-        p.rounded(Rect::new(0.0, 0.0, size.0, size.1), 8.0, chassis_border);
+        let inner_well = theme.background.alpha(0.32);
+        p.rounded(Rect::new(0.0, 0.0, size.0, size.1), 9.0, chassis_border);
         p.rounded(
             Rect::new(1.0, 1.0, (size.0 - 2.0).max(0.0), (size.1 - 2.0).max(0.0)),
-            7.0,
+            8.0,
             chassis_bg,
+        );
+        p.rounded(
+            Rect::new(
+                CHASSIS_PAD - 1.5,
+                CHASSIS_PAD - 1.5,
+                (size.0 - (CHASSIS_PAD - 1.5) * 2.0).max(0.0),
+                (size.1 - (CHASSIS_PAD - 1.5) * 2.0).max(0.0),
+            ),
+            6.0,
+            inner_well,
         );
 
         let base_cap = theme.surface;
         let mod_cap = theme.muted;
-        let cap_shadow = theme.border_strong.alpha(0.55);
+        let cap_shadow = theme.border_strong.alpha(0.60);
+        let cap_highlight = theme.surface.mix(theme.foreground, 0.08);
         let active_tint = if enabled {
             theme.accent
         } else {
@@ -641,22 +730,44 @@ pub fn render_mini_keyboard(
         for &cap in LAYOUT_65 {
             let r = key_rect(cap, size);
             let (is_pressed, glow) = visual.state_for(cap.key, now);
+            let heat = if show_heatmap {
+                visual.heat_for(cap.key)
+            } else {
+                0.0
+            };
+            let is_hovered = hovered_key == Some(cap.key);
             let press_dy = if is_pressed { 1.4 } else { 0.0 };
 
             // Subtle under-cap bezel shadow lip.
             if !is_pressed {
-                p.rounded(Rect::new(r.x, r.y + 1.2, r.w, r.h), 3.0, cap_shadow);
+                p.rounded(Rect::new(r.x, r.y + 1.3, r.w, r.h), 3.2, cap_shadow);
             }
 
-            let rest_color = if cap.accent_cap { mod_cap } else { base_cap };
-            let fill = if glow > 0.01 {
-                rest_color.mix(active_tint, glow * 0.72)
-            } else {
-                rest_color
-            };
+            let mut fill = if cap.accent_cap { mod_cap } else { base_cap };
+            if heat > 0.02 {
+                fill = fill.mix(active_tint, heat * 0.32);
+            }
+            if is_hovered && glow <= 0.01 {
+                fill = fill.mix(active_tint, 0.16);
+            }
+            if glow > 0.01 {
+                fill = fill.mix(active_tint, glow * 0.78);
+            }
 
-            let cap_rect = Rect::new(r.x, r.y + press_dy, r.w, (r.h - 1.2).max(3.0));
-            p.rounded(cap_rect, 3.0, fill);
+            let cap_rect = Rect::new(r.x, r.y + press_dy, r.w, (r.h - 1.3).max(3.0));
+            p.rounded(cap_rect, 3.2, fill);
+            if !is_pressed && glow <= 0.05 {
+                p.rounded(
+                    Rect::new(
+                        cap_rect.x + 1.0,
+                        cap_rect.y + 0.6,
+                        (cap_rect.w - 2.0).max(2.0),
+                        1.0,
+                    ),
+                    0.5,
+                    cap_highlight,
+                );
+            }
 
             // Subtle homing bars on F, J, and Spacebar.
             if matches!(
@@ -679,6 +790,8 @@ pub fn render_mini_keyboard(
             }
         }
     });
+
+    visual.last_rect = Some(resp.rect());
 
     if resp.hovered() {
         ui.set_cursor(CursorIcon::Pointer);
@@ -755,5 +868,48 @@ mod tests {
 
         let space = hit_test_key(size, (130.0, CANVAS_HEIGHT - 12.0));
         assert_eq!(space, Some(PhysicalKey::Space));
+    }
+
+    #[test]
+    fn telemetry_tracks_counts_wpm_heatmap_and_resets() {
+        let mut visual = KeyVisualState::default();
+        let t0 = Instant::now();
+
+        for i in 0..10 {
+            visual.on_event(
+                PhysicalKey::KeyF,
+                KeyAction::Down,
+                t0 + Duration::from_millis(i * 100),
+            );
+            visual.on_event(
+                PhysicalKey::KeyF,
+                KeyAction::Up,
+                t0 + Duration::from_millis(i * 100 + 40),
+            );
+        }
+        visual.on_event(
+            PhysicalKey::KeyJ,
+            KeyAction::Down,
+            t0 + Duration::from_secs(2),
+        );
+
+        assert_eq!(visual.total_presses(), 11);
+        assert!((visual.heat_for(PhysicalKey::KeyF) - 1.0).abs() < 1e-4);
+        assert!(visual.heat_for(PhysicalKey::KeyJ) > 0.0);
+        assert!(visual.heat_for(PhysicalKey::KeyJ) < 1.0);
+        assert_eq!(visual.heat_for(PhysicalKey::KeyZ), 0.0);
+
+        let wpm = visual.current_wpm(t0 + Duration::from_secs(2));
+        assert_eq!(wpm, 13);
+        assert_eq!(visual.peak_wpm(), 13);
+
+        // After window expires, live WPM drops to 0 while peak stays preserved until reset.
+        assert_eq!(visual.current_wpm(t0 + Duration::from_secs(15)), 0);
+        assert_eq!(visual.peak_wpm(), 13);
+
+        visual.reset_stats();
+        assert_eq!(visual.total_presses(), 0);
+        assert_eq!(visual.peak_wpm(), 0);
+        assert_eq!(visual.heat_for(PhysicalKey::KeyF), 0.0);
     }
 }

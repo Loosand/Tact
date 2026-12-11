@@ -4,7 +4,7 @@
 use std::env;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,9 @@ use tact_core::{
     ConfigStore, DEFAULT_BUNDLED_PACK_ID, EventDispatcher, ListenerEvent, PermissionState,
     SoundSelection,
 };
-use tact_platform::{PlatformKeyListener, check_input_permission, input_permission_details};
+use tact_platform::{
+    AudioDeviceChangeGuard, PlatformKeyListener, check_input_permission, input_permission_details,
+};
 
 const APP_ID: &str = "io.tact.app";
 
@@ -123,9 +125,20 @@ fn run_headless() -> ExitCode {
         );
     }
 
-    let engine = AudioEngine::start(bundled_dir, sounds_dir, config.active_sound.clone());
+    let engine = Arc::new(AudioEngine::start(
+        bundled_dir,
+        sounds_dir,
+        config.active_sound.clone(),
+    ));
+    let device_engine = Arc::clone(&engine);
+    let _device_guard = AudioDeviceChangeGuard::install(move || {
+        device_engine.reset_output_device();
+    });
     let mut dispatcher =
         EventDispatcher::new(config.enabled, config.spatial_panning, config.volume);
+    dispatcher.set_release_volume(config.release_volume);
+    dispatcher.set_pan_width(config.pan_width);
+    dispatcher.set_dynamic_softening(config.dynamic_softening);
 
     let (tx, rx) = mpsc::channel();
     let _listener = PlatformKeyListener::start(tx);

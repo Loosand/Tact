@@ -1,4 +1,4 @@
-//! Key event state machine: press deduplication, repeat throttling, and panning calculation.
+//! Key event state machine: press deduplication, repeat throttling, and acoustic feel shaping.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -8,6 +8,8 @@ use crate::traits::SoundTrigger;
 
 /// Minimum interval between consecutive auto-repeat triggers.
 const REPEAT_INTERVAL: Duration = Duration::from_millis(45);
+/// Rapid typing burst window within which consecutive presses are gently softened.
+const FAST_BURST_WINDOW: Duration = Duration::from_millis(65);
 
 /// Stateful dispatcher converting raw [`KeyEvent`]s into filtered [`SoundTrigger`]s.
 ///
@@ -17,9 +19,13 @@ const REPEAT_INTERVAL: Duration = Duration::from_millis(45);
 pub struct EventDispatcher {
     pressed: HashSet<PhysicalKey>,
     last_repeat_at: Option<Instant>,
+    last_down_at: Option<Instant>,
     enabled: bool,
     spatial_panning: bool,
     volume: f32,
+    release_volume: f32,
+    pan_width: f32,
+    dynamic_softening: bool,
 }
 
 impl Default for EventDispatcher {
@@ -35,9 +41,13 @@ impl EventDispatcher {
         Self {
             pressed: HashSet::with_capacity(16),
             last_repeat_at: None,
+            last_down_at: None,
             enabled,
             spatial_panning,
             volume: volume.clamp(0.0, 1.0),
+            release_volume: 0.75,
+            pan_width: 0.85,
+            dynamic_softening: true,
         }
     }
 
@@ -69,10 +79,30 @@ impl EventDispatcher {
         }
     }
 
+    /// Updates key-up release sound multiplier (`0.0..=1.0`, `0.0` silences release sounds).
+    pub fn set_release_volume(&mut self, release_volume: f32) {
+        if release_volume.is_finite() {
+            self.release_volume = release_volume.clamp(0.0, 1.0);
+        }
+    }
+
+    /// Updates horizontal stereo width multiplier (`0.0..=1.0`).
+    pub fn set_pan_width(&mut self, pan_width: f32) {
+        if pan_width.is_finite() {
+            self.pan_width = pan_width.clamp(0.0, 1.0);
+        }
+    }
+
+    /// Updates whether rapid consecutive key presses are gently softened.
+    pub fn set_dynamic_softening(&mut self, enabled: bool) {
+        self.dynamic_softening = enabled;
+    }
+
     /// Clears all tracked pressed keys (call on app switch, lock, wake, or secure input).
     pub fn reset_pressed(&mut self) {
         self.pressed.clear();
         self.last_repeat_at = None;
+        self.last_down_at = None;
     }
 
     /// Returns the number of keys currently considered pressed.
@@ -87,7 +117,7 @@ impl EventDispatcher {
             return None;
         }
 
-        match event.action {
+        let action_gain = match event.action {
             KeyAction::Down => {
                 if event.is_repeat {
                     if self
@@ -102,16 +132,36 @@ impl EventDispatcher {
                     // Key was already down (duplicate non-repeat Down); suppress duplicate.
                     return None;
                 }
+
+                let burst_gain = if self.dynamic_softening
+                    && let Some(prev) = self.last_down_at
+                {
+                    let elapsed = now.saturating_duration_since(prev);
+                    if elapsed < FAST_BURST_WINDOW {
+                        let frac = elapsed.as_secs_f32() / FAST_BURST_WINDOW.as_secs_f32();
+                        0.80 + 0.20 * frac
+                    } else {
+                        1.0
+                    }
+                } else {
+                    1.0
+                };
+                self.last_down_at = Some(now);
+                burst_gain
             }
             KeyAction::Up => {
                 if !self.pressed.remove(&event.key) {
                     return None;
                 }
+                if self.release_volume <= 0.01 {
+                    return None;
+                }
+                self.release_volume
             }
-        }
+        };
 
         let pan = if self.spatial_panning {
-            event.key.panning()
+            event.key.panning() * self.pan_width
         } else {
             0.0
         };
@@ -121,7 +171,7 @@ impl EventDispatcher {
             action: event.action,
             is_repeat: event.is_repeat,
             pan,
-            volume: self.volume,
+            volume: (self.volume * action_gain).clamp(0.0, 1.0),
         })
     }
 }
@@ -202,8 +252,9 @@ mod tests {
     }
 
     #[test]
-    fn panning_toggle_zeroes_pan_when_disabled() {
+    fn panning_toggle_and_width_scale_pan() {
         let mut dispatcher = EventDispatcher::default();
+        dispatcher.set_pan_width(0.5);
         let t0 = Instant::now();
         let ev = KeyEvent {
             key: PhysicalKey::KeyQ,
@@ -211,11 +262,48 @@ mod tests {
             is_repeat: false,
         };
         let trig = dispatcher.handle_event(ev, t0).unwrap();
-        assert!(trig.pan < 0.0);
+        assert!((trig.pan - PhysicalKey::KeyQ.panning() * 0.5).abs() < 1e-4);
 
         dispatcher.reset_pressed();
         dispatcher.set_spatial_panning(false);
         let trig = dispatcher.handle_event(ev, t0).unwrap();
         assert_eq!(trig.pan, 0.0);
+    }
+
+    #[test]
+    fn zero_release_volume_suppresses_keyup_and_rapid_bursts_soften() {
+        let mut dispatcher = EventDispatcher::default();
+        dispatcher.set_release_volume(0.0);
+        let t0 = Instant::now();
+
+        let down_a = KeyEvent {
+            key: PhysicalKey::KeyA,
+            action: KeyAction::Down,
+            is_repeat: false,
+        };
+        let trig_a = dispatcher.handle_event(down_a, t0).unwrap();
+        assert!((trig_a.volume - 0.75).abs() < 1e-4);
+
+        let up_a = KeyEvent {
+            key: PhysicalKey::KeyA,
+            action: KeyAction::Up,
+            is_repeat: false,
+        };
+        assert!(
+            dispatcher
+                .handle_event(up_a, t0 + Duration::from_millis(10))
+                .is_none()
+        );
+        assert_eq!(dispatcher.pressed_count(), 0);
+
+        let down_s = KeyEvent {
+            key: PhysicalKey::KeyS,
+            action: KeyAction::Down,
+            is_repeat: false,
+        };
+        let trig_s = dispatcher
+            .handle_event(down_s, t0 + Duration::from_millis(15))
+            .unwrap();
+        assert!(trig_s.volume < trig_a.volume);
     }
 }
