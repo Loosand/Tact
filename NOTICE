@@ -1,0 +1,19 @@
+Tact
+Copyright 2026 Tact Contributors
+
+Software code in this repository is licensed under the Apache License, Version 2.0.
+
+Third-Party Audio Assets
+------------------------
+The bundled keyboard sound packs under `assets/packs/` (and `Tact.app/Contents/Resources/packs/`):
+- `eg-oreo`
+- `eg-crystal-purple`
+- `topre-purple-hybrid-pbt`
+- `cherrymx-brown-pbt`
+- `cherrymx-blue-pbt`
+
+are Keyboard sounds from Mechvibes (https://mechvibes.com),
+Copyright (c) Hai Nguyen, licensed under the Creative Commons Attribution 4.0
+International License (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/.
+
+See `assets/packs/LICENSE-CC-BY-4.0.txt` for the full license text.

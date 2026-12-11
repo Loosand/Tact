@@ -10,11 +10,8 @@ use kira::sound::static_sound::StaticSoundData;
 use kira::{
     AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Panning, PlaybackRate, Tween,
 };
-use tact_core::{
-    AcousticParams, BuiltinProfile, KeyAction, PhysicalKey, SoundSelection, SoundTrigger,
-};
+use tact_core::{DEFAULT_BUNDLED_PACK_ID, KeyAction, PhysicalKey, SoundSelection, SoundTrigger};
 
-use crate::dsp::DspSoundBank;
 use crate::mechvibes::MechvibesPack;
 
 /// Idle duration before suspending the audio device stream to save battery.
@@ -37,11 +34,9 @@ enum AudioCommand {
     Play(SoundTrigger),
     SetSource {
         selection: SoundSelection,
-        params: AcousticParams,
     },
     PreviewCadence {
         selection: SoundSelection,
-        params: AcousticParams,
         volume: f32,
         spatial_panning: bool,
     },
@@ -60,15 +55,15 @@ impl AudioEngine {
     /// Starts the audio worker thread in suspended state (wakes on first trigger).
     #[must_use]
     pub fn start(
+        bundled_dir: Option<PathBuf>,
         sounds_dir: Option<PathBuf>,
         initial_selection: SoundSelection,
-        initial_params: AcousticParams,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("tact-audio".to_string())
             .spawn(move || {
-                run_audio_worker(rx, sounds_dir, initial_selection, initial_params);
+                run_audio_worker(rx, bundled_dir, sounds_dir, initial_selection);
             })
             .ok();
 
@@ -84,23 +79,21 @@ impl AudioEngine {
         let _ = self.tx.send(AudioCommand::Play(trigger));
     }
 
-    /// Switches the active sound profile or Mechvibes pack and acoustic parameters.
-    pub fn set_source(&self, selection: SoundSelection, params: AcousticParams) {
-        let _ = self.tx.send(AudioCommand::SetSource { selection, params });
+    /// Switches the active bundled pack or locally imported Mechvibes pack.
+    pub fn set_source(&self, selection: SoundSelection) {
+        let _ = self.tx.send(AudioCommand::SetSource { selection });
     }
 
-    /// Plays a natural multi-key cadence preview for the specified profile.
+    /// Plays a natural multi-key cadence preview for the specified sound selection.
     pub fn play_cadence_preview(
         &self,
         selection: SoundSelection,
-        params: AcousticParams,
         volume: f32,
         spatial_panning: bool,
     ) {
         let seq = self.preview_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let _ = self.tx.send(AudioCommand::PreviewCadence {
             selection,
-            params,
             volume,
             spatial_panning,
         });
@@ -126,36 +119,30 @@ struct WorkerState {
     manager: Option<AudioManager<DefaultBackend>>,
     audio_unavailable: bool,
     last_activity: Option<Instant>,
-    dsp_bank: DspSoundBank,
-    custom_pack: Option<(String, MechvibesPack)>,
+    loaded_pack: Option<(SoundSelection, MechvibesPack)>,
     active_selection: SoundSelection,
-    active_params: AcousticParams,
+    bundled_dir: Option<PathBuf>,
     sounds_dir: Option<PathBuf>,
     rng: u64,
 }
 
 impl WorkerState {
     fn new(
+        bundled_dir: Option<PathBuf>,
         sounds_dir: Option<PathBuf>,
         initial_selection: SoundSelection,
-        initial_params: AcousticParams,
     ) -> Self {
-        let initial_profile = match &initial_selection {
-            SoundSelection::Builtin(p) => *p,
-            SoundSelection::CustomPack(_) => BuiltinProfile::Thock,
-        };
         let mut state = Self {
             manager: None,
             audio_unavailable: false,
             last_activity: None,
-            dsp_bank: DspSoundBank::new(initial_profile, initial_params),
-            custom_pack: None,
+            loaded_pack: None,
             active_selection: initial_selection.clone(),
-            active_params: initial_params.clamped(),
+            bundled_dir,
             sounds_dir,
             rng: 0x9E37_79B9_7F4A_7C15,
         };
-        state.set_source(initial_selection, initial_params);
+        state.set_source(initial_selection);
         state
     }
 
@@ -207,29 +194,49 @@ impl WorkerState {
         unit * 2.0 - 1.0
     }
 
-    fn set_source(&mut self, selection: SoundSelection, params: AcousticParams) {
-        self.active_selection = selection;
-        self.active_params = params.clamped();
-        match &self.active_selection {
-            SoundSelection::Builtin(profile) => {
-                self.dsp_bank.update(*profile, self.active_params);
-            }
-            SoundSelection::CustomPack(id) => {
-                let needs_load = self
-                    .custom_pack
-                    .as_ref()
-                    .is_none_or(|(cached_id, _)| cached_id != id);
-                if needs_load {
-                    self.custom_pack = self
-                        .sounds_dir
-                        .as_ref()
-                        .map(|root| root.join(id))
-                        .filter(|dir| dir.is_dir())
-                        .and_then(|dir| MechvibesPack::load(&dir).ok())
-                        .map(|pack| (id.clone(), pack));
-                }
-            }
+    fn resolve_pack_dir(&self, selection: &SoundSelection) -> Option<PathBuf> {
+        match selection {
+            SoundSelection::Bundled(id) => self.bundled_dir.as_ref().map(|root| root.join(id)),
+            SoundSelection::CustomPack(id) => self.sounds_dir.as_ref().map(|root| root.join(id)),
         }
+    }
+
+    fn ensure_loaded_pack(&mut self) {
+        let needs_load = self
+            .loaded_pack
+            .as_ref()
+            .is_none_or(|(cached, _)| cached != &self.active_selection);
+        if !needs_load {
+            return;
+        }
+
+        let loaded = self
+            .resolve_pack_dir(&self.active_selection)
+            .filter(|dir| dir.is_dir())
+            .and_then(|dir| MechvibesPack::load(&dir).ok())
+            .map(|pack| (self.active_selection.clone(), pack));
+
+        if loaded.is_some() {
+            self.loaded_pack = loaded;
+            return;
+        }
+
+        // Fall back to the default bundled pack if the requested pack is missing on disk.
+        let fallback_sel = SoundSelection::Bundled(DEFAULT_BUNDLED_PACK_ID.to_string());
+        if self.active_selection != fallback_sel {
+            self.loaded_pack = self
+                .resolve_pack_dir(&fallback_sel)
+                .filter(|dir| dir.is_dir())
+                .and_then(|dir| MechvibesPack::load(&dir).ok())
+                .map(|pack| (fallback_sel, pack));
+        } else {
+            self.loaded_pack = None;
+        }
+    }
+
+    fn set_source(&mut self, selection: SoundSelection) {
+        self.active_selection = selection;
+        self.ensure_loaded_pack();
     }
 
     fn play_trigger(&mut self, trigger: SoundTrigger) {
@@ -238,7 +245,7 @@ impl WorkerState {
         }
 
         let rng_idx = self.next_u64() as usize;
-        let sample = self.resolve_sample(trigger.key, trigger.action, trigger.params, rng_idx);
+        let sample = self.resolve_sample(trigger.key, trigger.action, rng_idx);
         let Some(sample) = sample else {
             return;
         };
@@ -267,47 +274,22 @@ impl WorkerState {
         &mut self,
         key: PhysicalKey,
         action: KeyAction,
-        params: AcousticParams,
         rng_idx: usize,
     ) -> Option<StaticSoundData> {
-        if let SoundSelection::CustomPack(id) = &self.active_selection {
-            let needs_load = self
-                .custom_pack
-                .as_ref()
-                .is_none_or(|(cached_id, _)| cached_id != id);
-            if needs_load {
-                self.custom_pack = self
-                    .sounds_dir
-                    .as_ref()
-                    .map(|root| root.join(id))
-                    .filter(|dir| dir.is_dir())
-                    .and_then(|dir| MechvibesPack::load(&dir).ok())
-                    .map(|pack| (id.clone(), pack));
-            }
-            if let Some((cached_id, pack)) = &self.custom_pack
-                && cached_id == id
-            {
-                return pack.pick(key, action, rng_idx);
-            }
-        }
-
-        let profile = match self.active_selection {
-            SoundSelection::Builtin(p) => p,
-            SoundSelection::CustomPack(_) => BuiltinProfile::Thock,
-        };
-        self.dsp_bank.update(profile, params);
-        self.dsp_bank.pick_static(key, action, rng_idx)
+        self.ensure_loaded_pack();
+        self.loaded_pack
+            .as_ref()
+            .and_then(|(_, pack)| pack.pick(key, action, rng_idx))
     }
 
     fn run_cadence_preview(
         &mut self,
         rx: &mpsc::Receiver<AudioCommand>,
         selection: SoundSelection,
-        params: AcousticParams,
         volume: f32,
         spatial_panning: bool,
     ) -> Option<AudioCommand> {
-        self.set_source(selection, params);
+        self.set_source(selection);
         let strokes = [
             (PhysicalKey::KeyT, 42_u64, 88_u64),
             (PhysicalKey::KeyA, 38, 82),
@@ -325,7 +307,6 @@ impl WorkerState {
                 is_repeat: false,
                 pan,
                 volume,
-                params,
             });
             if let Ok(cmd) = rx.recv_timeout(Duration::from_millis(hold_ms)) {
                 return Some(cmd);
@@ -336,7 +317,6 @@ impl WorkerState {
                 is_repeat: false,
                 pan,
                 volume,
-                params,
             });
             if gap_ms > 0
                 && let Ok(cmd) = rx.recv_timeout(Duration::from_millis(gap_ms))
@@ -350,11 +330,11 @@ impl WorkerState {
 
 fn run_audio_worker(
     rx: mpsc::Receiver<AudioCommand>,
+    bundled_dir: Option<PathBuf>,
     sounds_dir: Option<PathBuf>,
     initial_selection: SoundSelection,
-    initial_params: AcousticParams,
 ) {
-    let mut state = WorkerState::new(sounds_dir, initial_selection, initial_params);
+    let mut state = WorkerState::new(bundled_dir, sounds_dir, initial_selection);
     let mut pending_cmd: Option<AudioCommand> = None;
 
     loop {
@@ -373,17 +353,13 @@ fn run_audio_worker(
 
         match cmd {
             Ok(AudioCommand::Play(trigger)) => state.play_trigger(trigger),
-            Ok(AudioCommand::SetSource { selection, params }) => {
-                state.set_source(selection, params);
-            }
+            Ok(AudioCommand::SetSource { selection }) => state.set_source(selection),
             Ok(AudioCommand::PreviewCadence {
                 selection,
-                params,
                 volume,
                 spatial_panning,
             }) => {
-                pending_cmd =
-                    state.run_cadence_preview(&rx, selection, params, volume, spatial_panning);
+                pending_cmd = state.run_cadence_preview(&rx, selection, volume, spatial_panning);
             }
             Ok(AudioCommand::SuspendNow) => state.suspend_stream(),
             Ok(AudioCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
@@ -400,24 +376,18 @@ fn run_audio_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mechvibes::resolve_bundled_packs_dir;
 
     #[test]
-    fn worker_state_handles_source_switch_and_suspend() {
+    fn worker_state_handles_bundled_switch_and_suspend() {
+        let bundled = resolve_bundled_packs_dir().expect("bundled packs dir exists");
         let mut state = WorkerState::new(
+            Some(bundled),
             None,
-            SoundSelection::Builtin(BuiltinProfile::Thock),
-            BuiltinProfile::Thock.default_params(),
+            SoundSelection::Bundled(DEFAULT_BUNDLED_PACK_ID.to_string()),
         );
-        state.set_source(
-            SoundSelection::Builtin(BuiltinProfile::Clicky),
-            BuiltinProfile::Clicky.default_params(),
-        );
-        let sample = state.resolve_sample(
-            PhysicalKey::KeyK,
-            KeyAction::Down,
-            BuiltinProfile::Clicky.default_params(),
-            1,
-        );
+        state.set_source(SoundSelection::Bundled("cherrymx-blue-pbt".to_string()));
+        let sample = state.resolve_sample(PhysicalKey::KeyK, KeyAction::Down, 1);
         assert!(sample.is_some());
         state.suspend_stream();
         assert!(state.manager.is_none());

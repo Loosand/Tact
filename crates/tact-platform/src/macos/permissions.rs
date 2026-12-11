@@ -2,7 +2,7 @@
 
 #![allow(unsafe_code)]
 
-use std::ffi::c_void;
+use std::ffi::{CStr, c_char, c_void};
 use std::path::PathBuf;
 
 use objc2::rc::Retained;
@@ -163,6 +163,34 @@ pub fn open_external_url(url: &str) {
     if url.starts_with("https://") || url.starts_with("http://") {
         open_settings_url(url);
     }
+}
+
+/// Returns `true` when the macOS user's primary preferred language is Chinese.
+#[must_use]
+pub fn system_prefers_chinese() -> bool {
+    // SAFETY: Queries `[NSLocale preferredLanguages]` and reads its first `NSString`'s UTF-8
+    // C string pointer if non-empty; falls back to POSIX locale env vars when unavailable.
+    unsafe {
+        let langs: *mut AnyObject = msg_send![class!(NSLocale), preferredLanguages];
+        if let Some(langs_ref) = langs.as_ref() {
+            let count: usize = msg_send![langs_ref, count];
+            if count > 0 {
+                let first: *mut AnyObject = msg_send![langs_ref, objectAtIndex: 0_usize];
+                if let Some(first_ref) = first.as_ref() {
+                    let utf8: *const c_char = msg_send![first_ref, UTF8String];
+                    if !utf8.is_null() {
+                        let lang = CStr::from_ptr(utf8).to_string_lossy();
+                        return lang.to_ascii_lowercase().starts_with("zh");
+                    }
+                }
+            }
+        }
+    }
+    ["LC_ALL", "LANG"].iter().any(|var| {
+        std::env::var(var)
+            .ok()
+            .is_some_and(|v| v.to_ascii_lowercase().starts_with("zh"))
+    })
 }
 
 fn open_settings_url(url_str: &str) {

@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use kira::sound::static_sound::StaticSoundData;
 use serde_json::Value;
 use tact_core::traits::SynthesizedVoice;
-use tact_core::{AcousticParams, BuiltinProfile, KeyAction, PhysicalKey, SoundSource};
+use tact_core::{KeyAction, PhysicalKey, SoundSource};
 
 use crate::zip::Archive;
 
@@ -240,7 +240,6 @@ impl SoundSource for MechvibesPack {
         &self,
         key: PhysicalKey,
         action: KeyAction,
-        _params: AcousticParams,
         variant_index: usize,
     ) -> Option<SynthesizedVoice> {
         let sample = self.pick(key, action, variant_index)?;
@@ -267,6 +266,62 @@ impl SoundSource for MechvibesPack {
 /// Returns a descriptive error string if the directory, `config.json`, or audio files are invalid.
 pub fn validate_pack_dir(dir: &Path) -> Result<(), String> {
     parse_pack_manifest(dir).map(|_| ())
+}
+
+/// Resolves the directory containing bundled open-licensed CC BY 4.0 sound packs.
+#[must_use]
+pub fn resolve_bundled_packs_dir() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        let bundle_packs = exe_dir.join("../Resources/packs");
+        if bundle_packs.is_dir() {
+            return Some(bundle_packs);
+        }
+        for ancestor in exe_dir.ancestors() {
+            let candidate = ancestor.join("assets").join("packs");
+            if candidate.is_dir() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let candidate = cwd.join("assets").join("packs");
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    let manifest_packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/packs");
+    if manifest_packs.is_dir() {
+        return Some(manifest_packs);
+    }
+    None
+}
+
+/// Scans `bundled_root` for bundled open-licensed sound packs in curated order.
+#[must_use]
+pub fn scan_bundled_packs(bundled_root: &Path) -> Vec<InstalledPack> {
+    const CURATED: &[(&str, &str)] = &[
+        ("eg-oreo", "Everglide Oreo"),
+        ("eg-crystal-purple", "Everglide Crystal Purple"),
+        ("topre-purple-hybrid-pbt", "Topre Purple Hybrid PBT"),
+        ("cherrymx-brown-pbt", "Cherry MX Brown PBT"),
+        ("cherrymx-blue-pbt", "Cherry MX Blue PBT"),
+    ];
+
+    let mut discovered = scan_installed_packs(bundled_root);
+    let mut ordered = Vec::with_capacity(discovered.len());
+    for &(id, display_name) in CURATED {
+        if let Some(pos) = discovered.iter().position(|p| p.id == id) {
+            let mut pack = discovered.swap_remove(pos);
+            pack.name = display_name.to_string();
+            pack.author = Some("Mechvibes (CC BY 4.0)".to_string());
+            ordered.push(pack);
+        }
+    }
+    discovered.sort_by_key(|a| a.name.to_lowercase());
+    ordered.extend(discovered);
+    ordered
 }
 
 /// Scans `sounds_root` for valid locally installed Mechvibes sound packs.
@@ -492,8 +547,8 @@ pub fn import_sound_pack(src: &Path, sounds_root: &Path) -> Result<String, Strin
 ///
 /// Returns an error if `id` is unsafe/reserved or removal fails.
 pub fn remove_installed_pack(id: &str, sounds_root: &Path) -> Result<(), String> {
-    if !is_safe_pack_id(id) || BuiltinProfile::from_id(id).is_some() {
-        return Err("cannot remove built-in or invalid sound pack".to_string());
+    if !is_safe_pack_id(id) {
+        return Err("invalid sound pack identifier".to_string());
     }
     let dir = sounds_root.join(id);
     if dir.exists() {
@@ -941,12 +996,8 @@ fn sanitize_slug(raw: &str) -> String {
     while slug.ends_with('-') {
         slug.pop();
     }
-    if slug.is_empty() || BuiltinProfile::from_id(&slug).is_some() {
-        if slug.is_empty() {
-            "custom-pack".to_string()
-        } else {
-            format!("{slug}-custom")
-        }
+    if slug.is_empty() {
+        "custom-pack".to_string()
     } else {
         slug
     }
@@ -1175,5 +1226,33 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn bundled_cc_by_packs_load_and_play_key_down_and_up() {
+        let bundled_dir =
+            resolve_bundled_packs_dir().expect("assets/packs directory should exist in repo");
+        let packs = scan_bundled_packs(&bundled_dir);
+        assert_eq!(packs.len(), 5, "expected 5 bundled CC BY 4.0 sound packs");
+
+        for info in packs {
+            let pack = MechvibesPack::load(&info.dir)
+                .unwrap_or_else(|e| panic!("failed to load bundled pack {}: {e}", info.id));
+            assert!(
+                pack.pick(PhysicalKey::KeyA, KeyAction::Down, 0).is_some(),
+                "{} should have KeyA down",
+                info.id
+            );
+            assert!(
+                pack.pick(PhysicalKey::KeyA, KeyAction::Up, 0).is_some(),
+                "{} should have KeyA up",
+                info.id
+            );
+            assert!(
+                pack.pick(PhysicalKey::Space, KeyAction::Down, 0).is_some(),
+                "{} should have Space down",
+                info.id
+            );
+        }
     }
 }

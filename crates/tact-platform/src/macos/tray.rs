@@ -11,7 +11,7 @@ use objc2::encode::{Encode, Encoding};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
-use tact_core::{TrayAnchor, TrayEvent, TrayHost};
+use tact_core::{TrayAnchor, TrayEvent, TrayHost, TrayMenuLabels};
 
 use super::ns_string;
 
@@ -41,6 +41,7 @@ struct TrayCallbackSlot {
     tx: Sender<TrayEvent>,
     wake: ActionCallback,
     status_item: usize,
+    labels: TrayMenuLabels,
 }
 
 static TRAY_CALLBACK: OnceLock<Mutex<Option<TrayCallbackSlot>>> = OnceLock::new();
@@ -150,6 +151,7 @@ impl MacTrayHost {
                     tx,
                     wake: Box::new(wake),
                     status_item: Retained::as_ptr(&status_item) as usize,
+                    labels: TrayMenuLabels::default(),
                 });
             }
 
@@ -179,6 +181,14 @@ impl TrayHost for MacTrayHost {
             if let Some(button_ref) = button.as_ref() {
                 let _: () = msg_send![button_ref, setAppearsDisabled: Bool::new(!active)];
             }
+        }
+    }
+
+    fn set_menu_labels(&mut self, labels: TrayMenuLabels) {
+        if let Ok(mut guard) = callback_slot().lock()
+            && let Some(slot) = guard.as_mut()
+        {
+            slot.labels = labels;
         }
     }
 }
@@ -333,11 +343,14 @@ unsafe fn add_menu_item(menu: &AnyObject, title: &str, action: Sel, target: *mut
 }
 
 unsafe fn show_context_menu(target: *mut AnyObject) {
-    let status_item_ptr = callback_slot()
+    let (status_item_ptr, labels) = callback_slot()
         .lock()
         .ok()
-        .and_then(|g| g.as_ref().map(|s| s.status_item as *mut AnyObject))
-        .unwrap_or(ptr::null_mut());
+        .and_then(|g| {
+            g.as_ref()
+                .map(|s| (s.status_item as *mut AnyObject, s.labels.clone()))
+        })
+        .unwrap_or_else(|| (ptr::null_mut(), TrayMenuLabels::default()));
     if status_item_ptr.is_null() {
         return;
     }
@@ -346,13 +359,13 @@ unsafe fn show_context_menu(target: *mut AnyObject) {
     // `popUpStatusItemMenu:` on the main thread.
     unsafe {
         let menu: Retained<AnyObject> = msg_send![class!(NSMenu), new];
-        add_menu_item(&menu, "Open Control Panel", sel!(onMenuOpenPanel:), target);
-        add_menu_item(&menu, "Toggle Mute", sel!(onMenuToggle:), target);
+        add_menu_item(&menu, &labels.open_panel, sel!(onMenuOpenPanel:), target);
+        add_menu_item(&menu, &labels.toggle_mute, sel!(onMenuToggle:), target);
         let sep: *mut AnyObject = msg_send![class!(NSMenuItem), separatorItem];
         if !sep.is_null() {
             let _: () = msg_send![&*menu, addItem: sep];
         }
-        add_menu_item(&menu, "Quit Tact", sel!(onMenuQuit:), target);
+        add_menu_item(&menu, &labels.quit, sel!(onMenuQuit:), target);
         let _: () = msg_send![status_item_ptr, popUpStatusItemMenu: &*menu];
     }
 }

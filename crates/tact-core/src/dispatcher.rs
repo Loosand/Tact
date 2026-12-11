@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use crate::key::{KeyAction, KeyEvent, PhysicalKey};
-use crate::traits::{AcousticParams, SoundTrigger};
+use crate::traits::SoundTrigger;
 
 /// Minimum interval between consecutive auto-repeat triggers.
 const REPEAT_INTERVAL: Duration = Duration::from_millis(45);
@@ -20,26 +20,24 @@ pub struct EventDispatcher {
     enabled: bool,
     spatial_panning: bool,
     volume: f32,
-    params: AcousticParams,
 }
 
 impl Default for EventDispatcher {
     fn default() -> Self {
-        Self::new(true, true, 0.75, AcousticParams::default())
+        Self::new(true, true, 0.75)
     }
 }
 
 impl EventDispatcher {
     /// Creates a new dispatcher with initial runtime settings.
     #[must_use]
-    pub fn new(enabled: bool, spatial_panning: bool, volume: f32, params: AcousticParams) -> Self {
+    pub fn new(enabled: bool, spatial_panning: bool, volume: f32) -> Self {
         Self {
             pressed: HashSet::with_capacity(16),
             last_repeat_at: None,
             enabled,
             spatial_panning,
             volume: volume.clamp(0.0, 1.0),
-            params: params.clamped(),
         }
     }
 
@@ -69,11 +67,6 @@ impl EventDispatcher {
         if volume.is_finite() {
             self.volume = volume.clamp(0.0, 1.0);
         }
-    }
-
-    /// Updates active acoustic parameters.
-    pub fn set_params(&mut self, params: AcousticParams) {
-        self.params = params.clamped();
     }
 
     /// Clears all tracked pressed keys (call on app switch, lock, wake, or secure input).
@@ -129,7 +122,6 @@ impl EventDispatcher {
             is_repeat: event.is_repeat,
             pan,
             volume: self.volume,
-            params: self.params,
         })
     }
 }

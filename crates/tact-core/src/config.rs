@@ -7,130 +7,19 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::traits::{AcousticParams, BuiltinProfile, SoundSelection};
+use crate::traits::{DEFAULT_BUNDLED_PACK_ID, SoundSelection};
 
-fn default_rainy75_pro() -> AcousticParams {
-    BuiltinProfile::Rainy75Pro.default_params()
-}
-
-fn default_mchose_k99() -> AcousticParams {
-    BuiltinProfile::MchoseK99.default_params()
-}
-
-fn default_creamy() -> AcousticParams {
-    BuiltinProfile::Creamy.default_params()
-}
-
-fn default_wallhack_k001() -> AcousticParams {
-    BuiltinProfile::WallhackK001.default_params()
-}
-
-fn default_aula_f75_max() -> AcousticParams {
-    BuiltinProfile::AulaF75Max.default_params()
-}
-
-fn default_thock() -> AcousticParams {
-    BuiltinProfile::Thock.default_params()
-}
-
-fn default_clicky() -> AcousticParams {
-    BuiltinProfile::Clicky.default_params()
-}
-
-fn default_typewriter() -> AcousticParams {
-    BuiltinProfile::Typewriter.default_params()
-}
-
-/// Per-profile saved acoustic tuning parameters (`click`, `thock`, `release`).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ProfileParams {
-    /// Tuned parameters for [`BuiltinProfile::Rainy75Pro`].
-    #[serde(default = "default_rainy75_pro")]
-    pub rainy75_pro: AcousticParams,
-    /// Tuned parameters for [`BuiltinProfile::MchoseK99`].
-    #[serde(default = "default_mchose_k99")]
-    pub mchose_k99: AcousticParams,
-    /// Tuned parameters for [`BuiltinProfile::Creamy`].
-    #[serde(default = "default_creamy")]
-    pub creamy: AcousticParams,
-    /// Tuned parameters for [`BuiltinProfile::WallhackK001`].
-    #[serde(default = "default_wallhack_k001")]
-    pub wallhack_k001: AcousticParams,
-    /// Tuned parameters for [`BuiltinProfile::AulaF75Max`].
-    #[serde(default = "default_aula_f75_max")]
-    pub aula_f75_max: AcousticParams,
-    /// Tuned parameters for [`BuiltinProfile::Thock`].
-    #[serde(default = "default_thock")]
-    pub thock: AcousticParams,
-    /// Tuned parameters for [`BuiltinProfile::Clicky`].
-    #[serde(default = "default_clicky")]
-    pub clicky: AcousticParams,
-    /// Tuned parameters for [`BuiltinProfile::Typewriter`].
-    #[serde(default = "default_typewriter")]
-    pub typewriter: AcousticParams,
-}
-
-impl Default for ProfileParams {
-    fn default() -> Self {
-        Self {
-            rainy75_pro: default_rainy75_pro(),
-            mchose_k99: default_mchose_k99(),
-            creamy: default_creamy(),
-            wallhack_k001: default_wallhack_k001(),
-            aula_f75_max: default_aula_f75_max(),
-            thock: default_thock(),
-            clicky: default_clicky(),
-            typewriter: default_typewriter(),
-        }
-    }
-}
-
-impl ProfileParams {
-    /// Clamps all profile parameter sets to `[0.0, 1.0]`.
-    #[must_use]
-    pub fn clamped(self) -> Self {
-        Self {
-            rainy75_pro: self.rainy75_pro.clamped(),
-            mchose_k99: self.mchose_k99.clamped(),
-            creamy: self.creamy.clamped(),
-            wallhack_k001: self.wallhack_k001.clamped(),
-            aula_f75_max: self.aula_f75_max.clamped(),
-            thock: self.thock.clamped(),
-            clicky: self.clicky.clamped(),
-            typewriter: self.typewriter.clamped(),
-        }
-    }
-
-    /// Returns the tuned parameters for `profile`.
-    #[must_use]
-    pub const fn get(&self, profile: BuiltinProfile) -> AcousticParams {
-        match profile {
-            BuiltinProfile::Rainy75Pro => self.rainy75_pro,
-            BuiltinProfile::MchoseK99 => self.mchose_k99,
-            BuiltinProfile::Creamy => self.creamy,
-            BuiltinProfile::WallhackK001 => self.wallhack_k001,
-            BuiltinProfile::AulaF75Max => self.aula_f75_max,
-            BuiltinProfile::Thock => self.thock,
-            BuiltinProfile::Clicky => self.clicky,
-            BuiltinProfile::Typewriter => self.typewriter,
-        }
-    }
-
-    /// Stores tuned parameters for `profile`.
-    pub fn set(&mut self, profile: BuiltinProfile, params: AcousticParams) {
-        let clamped = params.clamped();
-        match profile {
-            BuiltinProfile::Rainy75Pro => self.rainy75_pro = clamped,
-            BuiltinProfile::MchoseK99 => self.mchose_k99 = clamped,
-            BuiltinProfile::Creamy => self.creamy = clamped,
-            BuiltinProfile::WallhackK001 => self.wallhack_k001 = clamped,
-            BuiltinProfile::AulaF75Max => self.aula_f75_max = clamped,
-            BuiltinProfile::Thock => self.thock = clamped,
-            BuiltinProfile::Clicky => self.clicky = clamped,
-            BuiltinProfile::Typewriter => self.typewriter = clamped,
-        }
-    }
+/// UI language preference persisted in `config.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Language {
+    /// Follow the operating system's preferred language.
+    #[default]
+    System,
+    /// English.
+    En,
+    /// Simplified Chinese.
+    ZhCn,
 }
 
 /// Persistent user configuration stored locally as `config.toml`.
@@ -143,12 +32,10 @@ pub struct AppConfig {
     pub volume: f32,
     /// Whether physical key horizontal panning is applied.
     pub spatial_panning: bool,
-    /// Currently selected built-in DSP profile or imported Mechvibes pack.
+    /// UI language preference (`system`, `en`, `zh-cn`).
+    pub language: Language,
+    /// Currently selected bundled real-recording pack or imported Mechvibes pack.
     pub active_sound: SoundSelection,
-    /// Active acoustic parameters (kept synced with the active built-in profile).
-    pub acoustic_params: AcousticParams,
-    /// Saved acoustic tuning parameters per built-in profile.
-    pub profile_params: ProfileParams,
 }
 
 impl Default for AppConfig {
@@ -157,9 +44,8 @@ impl Default for AppConfig {
             enabled: true,
             volume: 0.75,
             spatial_panning: true,
-            active_sound: SoundSelection::Builtin(BuiltinProfile::Thock),
-            acoustic_params: BuiltinProfile::Thock.default_params(),
-            profile_params: ProfileParams::default(),
+            language: Language::System,
+            active_sound: SoundSelection::Bundled(DEFAULT_BUNDLED_PACK_ID.to_string()),
         }
     }
 }
@@ -172,32 +58,7 @@ impl AppConfig {
             self.volume = 0.75;
         }
         self.volume = self.volume.clamp(0.0, 1.0);
-        self.acoustic_params = self.acoustic_params.clamped();
-        self.profile_params = self.profile_params.clamped();
-        if let SoundSelection::Builtin(profile) = self.active_sound {
-            self.acoustic_params = self.profile_params.get(profile);
-        }
         self
-    }
-
-    /// Returns the saved acoustic parameters for `profile`.
-    #[must_use]
-    pub const fn params_for(&self, profile: BuiltinProfile) -> AcousticParams {
-        self.profile_params.get(profile)
-    }
-
-    /// Updates saved acoustic parameters for `profile` and syncs `acoustic_params` if active.
-    pub fn set_params_for(&mut self, profile: BuiltinProfile, params: AcousticParams) {
-        let clamped = params.clamped();
-        self.profile_params.set(profile, clamped);
-        if self.active_sound == SoundSelection::Builtin(profile) {
-            self.acoustic_params = clamped;
-        }
-    }
-
-    /// Resets `profile` parameters back to its factory defaults.
-    pub fn reset_params_for(&mut self, profile: BuiltinProfile) {
-        self.set_params_for(profile, profile.default_params());
     }
 }
 
@@ -348,38 +209,51 @@ mod tests {
         let initial = store.load().expect("missing config uses defaults");
         assert_eq!(initial, AppConfig::default());
 
-        let mut updated = AppConfig {
+        let updated = AppConfig {
             enabled: false,
             volume: 0.42,
             spatial_panning: false,
-            active_sound: SoundSelection::Builtin(BuiltinProfile::Typewriter),
-            acoustic_params: BuiltinProfile::Typewriter.default_params(),
-            profile_params: ProfileParams::default(),
+            language: Language::ZhCn,
+            active_sound: SoundSelection::Bundled("cherrymx-blue-pbt".to_string()),
         };
-        let custom_thock = AcousticParams {
-            click: 0.45,
-            thock: 0.92,
-            release: 0.30,
-        };
-        updated.set_params_for(BuiltinProfile::Thock, custom_thock);
-        let custom_rainy = AcousticParams {
-            click: 0.61,
-            thock: 0.55,
-            release: 0.80,
-        };
-        updated.set_params_for(BuiltinProfile::Rainy75Pro, custom_rainy);
         store.save(&updated).expect("save succeeds");
         let reloaded = store.load().expect("reload succeeds");
         assert_eq!(reloaded, updated);
-        assert_eq!(reloaded.params_for(BuiltinProfile::Thock), custom_thock);
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn legacy_dsp_config_parses_cleanly() {
+        let temp = std::env::temp_dir().join(format!("tact-legacy-cfg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        fs::create_dir_all(&temp).unwrap();
+        let store = ConfigStore::in_dir(temp.clone());
+        fs::write(
+            store.config_path(),
+            r#"
+enabled = true
+volume = 0.54
+spatial_panning = true
+
+[active_sound]
+kind = "builtin"
+id = "rainy75-pro"
+
+[acoustic_params]
+click = 0.42
+thock = 0.72
+release = 0.68
+"#,
+        )
+        .unwrap();
+
+        let loaded = store.load().expect("legacy config loads");
         assert_eq!(
-            reloaded.params_for(BuiltinProfile::Rainy75Pro),
-            custom_rainy
+            loaded.active_sound,
+            SoundSelection::Bundled("rainy75-pro".to_string())
         );
-        assert_eq!(
-            reloaded.params_for(BuiltinProfile::Typewriter),
-            BuiltinProfile::Typewriter.default_params()
-        );
+        assert_eq!(loaded.language, Language::System);
 
         let _ = fs::remove_dir_all(&temp);
     }

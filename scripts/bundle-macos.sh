@@ -23,6 +23,10 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$ROOT_DIR/target/release/tact" "$MACOS_DIR/tact"
 chmod +x "$MACOS_DIR/tact"
 
+if [[ -d "$ROOT_DIR/assets/packs" ]]; then
+    cp -R "$ROOT_DIR/assets/packs" "$RESOURCES_DIR/packs"
+fi
+
 BASE_ICON_PNG="$ROOT_DIR/target/release/tact-icon-512.png"
 ICONSET_DIR="$ROOT_DIR/target/release/Tact.iconset"
 rm -rf "$ICONSET_DIR" "$BASE_ICON_PNG"

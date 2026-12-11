@@ -85,6 +85,16 @@ pub fn open_input_monitoring_settings() {}
 /// Opens an external HTTP/HTTPS URL (no-op on stub targets).
 pub fn open_external_url(_url: &str) {}
 
+/// Returns `true` when POSIX locale hints prefer Chinese.
+#[must_use]
+pub fn system_prefers_chinese() -> bool {
+    ["LC_ALL", "LANG"].iter().any(|var| {
+        std::env::var(var)
+            .ok()
+            .is_some_and(|v| v.to_ascii_lowercase().starts_with("zh"))
+    })
+}
+
 /// Returns whether OS secure password input mode is active.
 #[must_use]
 pub fn is_secure_input_enabled() -> bool {

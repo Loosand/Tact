@@ -9,9 +9,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cpui_desktop::{Acquired, SingleInstance};
-use tact_audio::{AudioEngine, import_sound_pack, scan_installed_packs};
+use tact_audio::{
+    AudioEngine, import_sound_pack, resolve_bundled_packs_dir, scan_bundled_packs,
+    scan_installed_packs,
+};
 use tact_core::{
-    AcousticParams, BuiltinProfile, ConfigStore, EventDispatcher, ListenerEvent, PermissionState,
+    ConfigStore, DEFAULT_BUNDLED_PACK_ID, EventDispatcher, ListenerEvent, PermissionState,
     SoundSelection,
 };
 use tact_platform::{PlatformKeyListener, check_input_permission, input_permission_details};
@@ -32,7 +35,10 @@ fn main() -> ExitCode {
         "--panel" => run_gui(true),
         "--background" => run_gui(false),
         "--preview" => {
-            let target = args.get(1).map(String::as_str).unwrap_or("thock");
+            let target = args
+                .get(1)
+                .map(String::as_str)
+                .unwrap_or(DEFAULT_BUNDLED_PACK_ID);
             run_preview(target)
         }
         "--import" => {
@@ -53,11 +59,17 @@ fn main() -> ExitCode {
 }
 
 fn print_help() {
-    let ids = BuiltinProfile::ALL
-        .iter()
-        .map(|p| p.id())
-        .collect::<Vec<_>>()
-        .join("|");
+    let bundled_ids = resolve_bundled_packs_dir()
+        .map(|d| {
+            scan_bundled_packs(&d)
+                .into_iter()
+                .map(|p| p.id)
+                .collect::<Vec<_>>()
+                .join("|")
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_BUNDLED_PACK_ID.to_string());
+
     println!(
         "Tact — Native mechanical keyboard typing sound utility\n\n\
          USAGE:\n  \
@@ -66,7 +78,7 @@ fn print_help() {
            tact --panel               Open or focus the control panel window\n  \
            tact --headless            Run global CGEventTap audio listener in terminal\n  \
            tact --diagnose            Print macOS input permission, Secure Input, and config state\n  \
-           tact --preview <target>    Audition built-in profile ({ids}) or pack:<id>\n  \
+           tact --preview <target>    Audition bundled pack ({bundled_ids}) or pack:<id>\n  \
            tact --import <path>       Import a local Mechvibes folder or .zip archive\n  \
            tact --help                Show this help message"
     );
@@ -100,6 +112,7 @@ fn run_headless() -> ExitCode {
         .as_ref()
         .and_then(|s| s.load().ok())
         .unwrap_or_default();
+    let bundled_dir = resolve_bundled_packs_dir();
     let sounds_dir = store.as_ref().map(ConfigStore::sounds_dir);
 
     let perm = check_input_permission();
@@ -110,17 +123,9 @@ fn run_headless() -> ExitCode {
         );
     }
 
-    let engine = AudioEngine::start(
-        sounds_dir,
-        config.active_sound.clone(),
-        config.acoustic_params,
-    );
-    let mut dispatcher = EventDispatcher::new(
-        config.enabled,
-        config.spatial_panning,
-        config.volume,
-        config.acoustic_params,
-    );
+    let engine = AudioEngine::start(bundled_dir, sounds_dir, config.active_sound.clone());
+    let mut dispatcher =
+        EventDispatcher::new(config.enabled, config.spatial_panning, config.volume);
 
     let (tx, rx) = mpsc::channel();
     let _listener = PlatformKeyListener::start(tx);
@@ -146,6 +151,10 @@ fn run_headless() -> ExitCode {
 fn run_diagnose() -> ExitCode {
     let details = input_permission_details();
     let effective = check_input_permission();
+    let bundled_dir = resolve_bundled_packs_dir();
+    let bundled_count = bundled_dir
+        .as_deref()
+        .map_or(0, |d| scan_bundled_packs(d).len());
     let config = ConfigStore::default_location()
         .ok()
         .and_then(|s| s.load().ok())
@@ -162,10 +171,15 @@ fn run_diagnose() -> ExitCode {
     println!("Effective permission: {effective:?}");
     println!("Secure Input active: {}", details.secure_input);
     println!(
-        "Config: enabled={}, volume={:.0}%, spatial_panning={}, active_sound={:?}",
+        "Bundled CC BY 4.0 packs: {bundled_count} ({})",
+        bundled_dir.map_or_else(|| "not found".to_string(), |p| p.display().to_string())
+    );
+    println!(
+        "Config: enabled={}, volume={:.0}%, spatial_panning={}, language={:?}, active_sound={:?}",
         config.enabled,
         config.volume * 100.0,
         config.spatial_panning,
+        config.language,
         config.active_sound
     );
     ExitCode::SUCCESS
@@ -177,9 +191,10 @@ fn run_preview(target: &str) -> ExitCode {
         .as_ref()
         .and_then(|s| s.load().ok())
         .unwrap_or_default();
+    let bundled_dir = resolve_bundled_packs_dir();
     let sounds_dir = store.as_ref().map(ConfigStore::sounds_dir);
 
-    let (selection, params, label) = if let Some(pack_id) = target.strip_prefix("pack:") {
+    let (selection, label) = if let Some(pack_id) = target.strip_prefix("pack:") {
         let Some(dir) = sounds_dir.as_ref() else {
             eprintln!("Could not locate local sounds directory.");
             return ExitCode::FAILURE;
@@ -191,23 +206,29 @@ fn run_preview(target: &str) -> ExitCode {
         };
         (
             SoundSelection::CustomPack(found.id),
-            AcousticParams::default(),
             format!("{} (Mechvibes)", found.name),
         )
-    } else if let Some(profile) = BuiltinProfile::from_id(target) {
-        (
-            SoundSelection::Builtin(profile),
-            profile.default_params(),
-            format!("{} ({})", profile.display_name(), profile.subtitle()),
-        )
     } else {
-        let ids = BuiltinProfile::ALL
+        let bundled = bundled_dir
+            .as_deref()
+            .map_or_else(Vec::new, scan_bundled_packs);
+        if let Some(found) = bundled
             .iter()
-            .map(|p| p.id())
-            .collect::<Vec<_>>()
-            .join(", ");
-        eprintln!("Unknown preview target '{target}'. Expected one of: {ids}, or pack:<id>.");
-        return ExitCode::FAILURE;
+            .find(|p| p.id.eq_ignore_ascii_case(target) || p.name.eq_ignore_ascii_case(target))
+        {
+            (
+                SoundSelection::Bundled(found.id.clone()),
+                format!("{} (CC BY 4.0)", found.name),
+            )
+        } else {
+            let ids = bundled
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            eprintln!("Unknown preview target '{target}'. Expected one of: {ids}, or pack:<id>.");
+            return ExitCode::FAILURE;
+        }
     };
 
     println!(
@@ -215,8 +236,8 @@ fn run_preview(target: &str) -> ExitCode {
         config.volume * 100.0
     );
 
-    let engine = AudioEngine::start(sounds_dir, selection.clone(), params);
-    engine.play_cadence_preview(selection, params, config.volume, config.spatial_panning);
+    let engine = AudioEngine::start(bundled_dir, sounds_dir, selection.clone());
+    engine.play_cadence_preview(selection, config.volume, config.spatial_panning);
     thread::sleep(Duration::from_millis(900));
     drop(engine);
     ExitCode::SUCCESS
