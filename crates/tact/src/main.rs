@@ -52,6 +52,11 @@ fn main() -> ExitCode {
 }
 
 fn print_help() {
+    let ids = BuiltinProfile::ALL
+        .iter()
+        .map(|p| p.id())
+        .collect::<Vec<_>>()
+        .join("|");
     println!(
         "Tact — Native mechanical keyboard typing sound utility\n\n\
          USAGE:\n  \
@@ -59,7 +64,7 @@ fn print_help() {
            tact --background          Launch silently in the macOS menu bar\n  \
            tact --panel               Open or focus the control panel window\n  \
            tact --headless            Run global CGEventTap audio listener in terminal\n  \
-           tact --preview <target>    Audition built-in profile (thock|clicky|typewriter) or pack:<id>\n  \
+           tact --preview <target>    Audition built-in profile ({ids}) or pack:<id>\n  \
            tact --import <path>       Import a local Mechvibes folder or .zip archive\n  \
            tact --help                Show this help message"
     );
@@ -166,9 +171,12 @@ fn run_preview(target: &str) -> ExitCode {
             format!("{} ({})", profile.display_name(), profile.subtitle()),
         )
     } else {
-        eprintln!(
-            "Unknown preview target '{target}'. Expected: thock, clicky, typewriter, or pack:<id>."
-        );
+        let ids = BuiltinProfile::ALL
+            .iter()
+            .map(|p| p.id())
+            .collect::<Vec<_>>()
+            .join(", ");
+        eprintln!("Unknown preview target '{target}'. Expected one of: {ids}, or pack:<id>.");
         return ExitCode::FAILURE;
     };
 

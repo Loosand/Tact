@@ -4,7 +4,7 @@ Native, lightweight mechanical keyboard typing sound utility written in Rust (`C
 
 - **Pure-CPU Native UI**: Built with [CPUI](https://cpui.io) — zero WebView, zero Electron, zero GPU context, ~3.5 MB Release binary and ~14–21 MB physical memory footprint (`footprint` on macOS).
 - **Live 65% Vector Mini Keyboard**: Real-time keystroke depression & accent glow visualizer at the top of the menu bar popover, with click-to-audition individual keys.
-- **Zero-Asset Procedural DSP & Live Switch Tuner**: Three copyright-clean synthesized switch profiles (`Thock`, `Clicky`, `Typewriter`) with `key-down` / `key-up` separation, stabilizer cavity resonance for large keys (`Space` / `Enter` / `Backspace`), micro pitch/volume jitter, QWERTY spatial panning, and per-profile real-time `Click` / `Thock` / `Release` sliders.
+- **Zero-Asset Procedural DSP & Live Switch Tuner**: Eight copyright-clean synthesized switch/keyboard profiles (`WOB Rainy 75 PRO`, `MCHOSE K99`, `Creamy Keyboard`, `Wallhack K-001`, `Aula F75 Max`, `Thock`, `Clicky`, `Typewriter`) with `key-down` / `key-up` separation, stabilizer cavity resonance for large keys (`Space` / `Enter` / `Backspace`), micro pitch/volume jitter, QWERTY spatial panning, and per-profile real-time `Click` / `Thock` / `Release` sliders.
 - **Mechvibes V1 / V2 Compatible**: Locally import Mechvibes folders or `.zip` archives via file picker or drag-and-drop (`config.json` V1/V2 single & multi).
 - **Power-Aware Audio**: Suspends the `cpal` audio stream smoothly after 30 seconds of idle typing and wakes in milliseconds on the next keystroke.
 - **macOS Native Polish**: `NSStatusItem` menu bar app (`Tact.app` bundle with `LSUIElement = true`) and optional Launch at Login (`SMAppService`).

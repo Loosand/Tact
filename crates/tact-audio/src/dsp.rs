@@ -190,6 +190,31 @@ pub fn synthesize_voice(
     let micro_pitch = 1.0 + (rng.next_signed() * 0.035);
 
     let mut buf = match profile {
+        BuiltinProfile::Rainy75Pro => {
+            synth_resonant_model(&RAINY75_MODEL, size, action, params, micro_pitch, &mut rng)
+        }
+        BuiltinProfile::MchoseK99 => synth_resonant_model(
+            &MCHOSE_K99_MODEL,
+            size,
+            action,
+            params,
+            micro_pitch,
+            &mut rng,
+        ),
+        BuiltinProfile::Creamy => {
+            synth_resonant_model(&CREAMY_MODEL, size, action, params, micro_pitch, &mut rng)
+        }
+        BuiltinProfile::WallhackK001 => synth_resonant_model(
+            &WALLHACK_K001_MODEL,
+            size,
+            action,
+            params,
+            micro_pitch,
+            &mut rng,
+        ),
+        BuiltinProfile::AulaF75Max => {
+            synth_resonant_model(&AULA_F75_MODEL, size, action, params, micro_pitch, &mut rng)
+        }
         BuiltinProfile::Thock => synth_thock(size, action, params, micro_pitch, &mut rng),
         BuiltinProfile::Clicky => synth_clicky(size, action, params, micro_pitch, &mut rng),
         BuiltinProfile::Typewriter => synth_typewriter(size, action, params, micro_pitch, &mut rng),
@@ -419,6 +444,182 @@ fn synth_typewriter(
     out
 }
 
+struct ResonantModel {
+    dur_standard_ms: f32,
+    dur_space_ms: f32,
+    dur_up_ms: f32,
+    body_hz: f32,
+    formant_hz: f32,
+    formant_q: f32,
+    secondary_hz: f32,
+    lowpass_hz: f32,
+    up_pitch_mul: f32,
+    impact_decay_s: f32,
+    body_decay_s: f32,
+    cavity_gain: f32,
+    snap_gain: f32,
+}
+
+const RAINY75_MODEL: ResonantModel = ResonantModel {
+    dur_standard_ms: 38.0,
+    dur_space_ms: 52.0,
+    dur_up_ms: 25.0,
+    body_hz: 410.0,
+    formant_hz: 1080.0,
+    formant_q: 3.2,
+    secondary_hz: 2150.0,
+    lowpass_hz: 2400.0,
+    up_pitch_mul: 1.38,
+    impact_decay_s: 0.0048,
+    body_decay_s: 0.0082,
+    cavity_gain: 0.24,
+    snap_gain: 0.44,
+};
+
+const MCHOSE_K99_MODEL: ResonantModel = ResonantModel {
+    dur_standard_ms: 52.0,
+    dur_space_ms: 68.0,
+    dur_up_ms: 32.0,
+    body_hz: 285.0,
+    formant_hz: 640.0,
+    formant_q: 2.2,
+    secondary_hz: 1120.0,
+    lowpass_hz: 880.0,
+    up_pitch_mul: 1.24,
+    impact_decay_s: 0.0072,
+    body_decay_s: 0.0125,
+    cavity_gain: 0.42,
+    snap_gain: 0.20,
+};
+
+const CREAMY_MODEL: ResonantModel = ResonantModel {
+    dur_standard_ms: 44.0,
+    dur_space_ms: 58.0,
+    dur_up_ms: 28.0,
+    body_hz: 370.0,
+    formant_hz: 900.0,
+    formant_q: 2.8,
+    secondary_hz: 1480.0,
+    lowpass_hz: 1550.0,
+    up_pitch_mul: 1.30,
+    impact_decay_s: 0.0056,
+    body_decay_s: 0.0095,
+    cavity_gain: 0.30,
+    snap_gain: 0.34,
+};
+
+const WALLHACK_K001_MODEL: ResonantModel = ResonantModel {
+    dur_standard_ms: 28.0,
+    dur_space_ms: 36.0,
+    dur_up_ms: 20.0,
+    body_hz: 520.0,
+    formant_hz: 2150.0,
+    formant_q: 2.9,
+    secondary_hz: 3400.0,
+    lowpass_hz: 4800.0,
+    up_pitch_mul: 1.36,
+    impact_decay_s: 0.0022,
+    body_decay_s: 0.0046,
+    cavity_gain: 0.12,
+    snap_gain: 0.65,
+};
+
+const AULA_F75_MODEL: ResonantModel = ResonantModel {
+    dur_standard_ms: 42.0,
+    dur_space_ms: 54.0,
+    dur_up_ms: 26.0,
+    body_hz: 410.0,
+    formant_hz: 1420.0,
+    formant_q: 3.5,
+    secondary_hz: 2280.0,
+    lowpass_hz: 2900.0,
+    up_pitch_mul: 1.42,
+    impact_decay_s: 0.0042,
+    body_decay_s: 0.0076,
+    cavity_gain: 0.26,
+    snap_gain: 0.52,
+};
+
+fn synth_resonant_model(
+    model: &ResonantModel,
+    size: KeySizeClass,
+    action: KeyAction,
+    params: AcousticParams,
+    micro_pitch: f32,
+    rng: &mut Xorshift64,
+) -> Vec<f32> {
+    let is_up = action == KeyAction::Up;
+    let dur_ms = match (size, is_up) {
+        (_, true) => model.dur_up_ms,
+        (KeySizeClass::Space, false) => model.dur_space_ms,
+        (KeySizeClass::Enter | KeySizeClass::Backspace, false) => {
+            (model.dur_standard_ms + model.dur_space_ms) * 0.5
+        }
+        (_, false) => model.dur_standard_ms,
+    };
+    let len = ms_to_samples(dur_ms);
+    let mut out = vec![0.0_f32; len];
+
+    let size_pitch = match size {
+        KeySizeClass::Space => 0.68,
+        KeySizeClass::Enter | KeySizeClass::Backspace => 0.80,
+        KeySizeClass::Modifier => 0.90,
+        KeySizeClass::Standard => 1.0,
+    };
+    let up_shift = if is_up { model.up_pitch_mul } else { 1.0 };
+
+    // Apply user's 3-slider Switch Tuner parameters around each keyboard's voiced center.
+    let body_freq =
+        (model.body_hz * (1.28 - params.thock * 0.45)) * size_pitch * up_shift * micro_pitch;
+    let formant_freq = (model.formant_hz * (0.85 + params.click * 0.35))
+        * size_pitch.sqrt()
+        * up_shift
+        * micro_pitch;
+    let secondary_freq =
+        (model.secondary_hz * (0.85 + params.click * 0.35)) * up_shift * micro_pitch;
+    let lp_cutoff = (model.lowpass_hz * (0.75 + params.click * 0.65)).clamp(350.0, 9000.0);
+
+    let mut lp = Biquad::lowpass(SAMPLE_RATE as f32, lp_cutoff, 0.8);
+    let mut formant_bp = Biquad::bandpass(SAMPLE_RATE as f32, formant_freq, model.formant_q);
+    let mut secondary_bp = Biquad::bandpass(SAMPLE_RATE as f32, secondary_freq, 2.6);
+
+    let stab_boost = match (size, is_up) {
+        (KeySizeClass::Space, false) => 1.85,
+        (KeySizeClass::Enter | KeySizeClass::Backspace, false) => 1.45,
+        _ => 1.0,
+    };
+
+    for (i, slot) in out.iter_mut().enumerate() {
+        let t = (i as f32) / (SAMPLE_RATE as f32);
+        let noise = rng.next_signed();
+
+        let impact = noise * (-t / model.impact_decay_s).exp();
+        let smoothed = lp.process(impact) * (0.35 + params.thock * 0.55);
+        let marble = formant_bp.process(impact * 1.9) * (0.45 + params.click * 0.45);
+        let snap = secondary_bp.process(noise * (-t / 0.0018).exp() * 1.7)
+            * model.snap_gain
+            * (0.4 + params.click * 0.9);
+
+        let body_env = (-t / model.body_decay_s).exp();
+        let body_tone = (TAU * body_freq * t).sin()
+            * body_env
+            * model.cavity_gain
+            * stab_boost
+            * (0.55 + params.thock * 0.65);
+
+        let cavity_tone = (TAU * (body_freq * 0.58) * t + 0.4).sin()
+            * (-t / (model.body_decay_s * 1.35)).exp()
+            * model.cavity_gain
+            * 0.55
+            * stab_boost
+            * params.thock;
+
+        *slot = smoothed + marble + snap + body_tone + cavity_tone;
+    }
+
+    out
+}
+
 fn ms_to_samples(ms: f32) -> usize {
     ((SAMPLE_RATE as f32) * (ms / 1000.0)).round().max(64.0) as usize
 }
@@ -428,6 +629,11 @@ fn seed_for(profile: BuiltinProfile, size: KeySizeClass, action: KeyAction, vari
         BuiltinProfile::Thock => 1_u64,
         BuiltinProfile::Clicky => 2,
         BuiltinProfile::Typewriter => 3,
+        BuiltinProfile::Rainy75Pro => 4,
+        BuiltinProfile::MchoseK99 => 5,
+        BuiltinProfile::Creamy => 6,
+        BuiltinProfile::WallhackK001 => 7,
+        BuiltinProfile::AulaF75Max => 8,
     };
     let s = match size {
         KeySizeClass::Standard => 10_u64,
@@ -657,5 +863,52 @@ mod tests {
             0,
         );
         assert!(rms(&c_high[..400]) > rms(&c_low[..400]));
+    }
+
+    #[test]
+    fn custom_keyboard_models_have_distinct_spectral_and_envelope_profiles() {
+        let k99 = synthesize_voice(
+            BuiltinProfile::MchoseK99,
+            KeySizeClass::Standard,
+            KeyAction::Down,
+            BuiltinProfile::MchoseK99.default_params(),
+            0,
+        );
+        let wallhack = synthesize_voice(
+            BuiltinProfile::WallhackK001,
+            KeySizeClass::Standard,
+            KeyAction::Down,
+            BuiltinProfile::WallhackK001.default_params(),
+            0,
+        );
+        // MCHOSE K99 is deeper and longer-tailed than dry speed-clack Wallhack K-001.
+        assert!(low_band_ratio(&k99) > low_band_ratio(&wallhack) * 1.4);
+        assert!(k99.len() > wallhack.len());
+
+        // Pairwise distinct across all 5 newly modeled profiles.
+        let five = [
+            BuiltinProfile::Rainy75Pro,
+            BuiltinProfile::MchoseK99,
+            BuiltinProfile::Creamy,
+            BuiltinProfile::WallhackK001,
+            BuiltinProfile::AulaF75Max,
+        ];
+        let voices: Vec<Vec<f32>> = five
+            .iter()
+            .map(|p| {
+                synthesize_voice(
+                    *p,
+                    KeySizeClass::Standard,
+                    KeyAction::Down,
+                    p.default_params(),
+                    0,
+                )
+            })
+            .collect();
+        for i in 0..voices.len() {
+            for j in (i + 1)..voices.len() {
+                assert_ne!(voices[i], voices[j], "profiles {i} and {j} must differ");
+            }
+        }
     }
 }

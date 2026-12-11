@@ -48,6 +48,16 @@ impl AcousticParams {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BuiltinProfile {
+    /// WOB Rainy 75 PRO (FR4 plate + Kailh Cocoa tight marbly raindrop pop).
+    Rainy75Pro,
+    /// MCHOSE K99 (gasket-mounted deep warm Hifi thock).
+    MchoseK99,
+    /// Creamy Keyboard (lubed POM marbly creamy pop).
+    Creamy,
+    /// Wallhack K-001 (fast, tight dry speed-clack).
+    WallhackK001,
+    /// Aula F75 Max (Leobog Reaper crisp glassy-Hifi pop).
+    AulaF75Max,
     /// Deep, muted PBT / mahjong-tile thock profile.
     #[default]
     Thock,
@@ -59,22 +69,41 @@ pub enum BuiltinProfile {
 
 impl BuiltinProfile {
     /// All built-in profiles in display order.
-    pub const ALL: [Self; 3] = [Self::Thock, Self::Clicky, Self::Typewriter];
+    pub const ALL: [Self; 8] = [
+        Self::Rainy75Pro,
+        Self::MchoseK99,
+        Self::Creamy,
+        Self::WallhackK001,
+        Self::AulaF75Max,
+        Self::Thock,
+        Self::Clicky,
+        Self::Typewriter,
+    ];
 
     /// Stable identifier used in config and CLI flags.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
+            Self::Rainy75Pro => "rainy75-pro",
+            Self::MchoseK99 => "mchose-k99",
+            Self::Creamy => "creamy",
+            Self::WallhackK001 => "wallhack-k001",
+            Self::AulaF75Max => "aula-f75-max",
             Self::Thock => "thock",
             Self::Clicky => "clicky",
             Self::Typewriter => "typewriter",
         }
     }
 
-    /// Parses a profile identifier (case-insensitive).
+    /// Parses a profile identifier or common alias (case-insensitive).
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         match id.trim().to_ascii_lowercase().as_str() {
+            "rainy75-pro" | "rainy75" | "rainy" => Some(Self::Rainy75Pro),
+            "mchose-k99" | "k99" | "mchose" => Some(Self::MchoseK99),
+            "creamy" | "creamy-keyboard" => Some(Self::Creamy),
+            "wallhack-k001" | "wallhack" | "k001" => Some(Self::WallhackK001),
+            "aula-f75-max" | "aula" | "f75" | "reaper" => Some(Self::AulaF75Max),
             "thock" => Some(Self::Thock),
             "clicky" => Some(Self::Clicky),
             "typewriter" => Some(Self::Typewriter),
@@ -86,6 +115,11 @@ impl BuiltinProfile {
     #[must_use]
     pub const fn display_name(self) -> &'static str {
         match self {
+            Self::Rainy75Pro => "WOB Rainy 75 PRO",
+            Self::MchoseK99 => "MCHOSE K99",
+            Self::Creamy => "Creamy Keyboard",
+            Self::WallhackK001 => "Wallhack K-001",
+            Self::AulaF75Max => "Aula F75 Max",
             Self::Thock => "Thock",
             Self::Clicky => "Clicky",
             Self::Typewriter => "Typewriter",
@@ -96,6 +130,11 @@ impl BuiltinProfile {
     #[must_use]
     pub const fn subtitle(self) -> &'static str {
         match self {
+            Self::Rainy75Pro => "FR4 · Kailh Cocoa (DSP)",
+            Self::MchoseK99 => "Gasket · Deep Hifi (DSP)",
+            Self::Creamy => "Lubed POM · Marbly (DSP)",
+            Self::WallhackK001 => "Speed Clack · Tight (DSP)",
+            Self::AulaF75Max => "Leobog Reaper · Hifi (DSP)",
             Self::Thock => "Deep muted PBT",
             Self::Clicky => "Crisp click jacket",
             Self::Typewriter => "Vintage hammer & bell",
@@ -106,6 +145,31 @@ impl BuiltinProfile {
     #[must_use]
     pub const fn default_params(self) -> AcousticParams {
         match self {
+            Self::Rainy75Pro => AcousticParams {
+                click: 0.42,
+                thock: 0.72,
+                release: 0.68,
+            },
+            Self::MchoseK99 => AcousticParams {
+                click: 0.28,
+                thock: 0.88,
+                release: 0.60,
+            },
+            Self::Creamy => AcousticParams {
+                click: 0.34,
+                thock: 0.78,
+                release: 0.64,
+            },
+            Self::WallhackK001 => AcousticParams {
+                click: 0.72,
+                thock: 0.42,
+                release: 0.70,
+            },
+            Self::AulaF75Max => AcousticParams {
+                click: 0.58,
+                thock: 0.66,
+                release: 0.74,
+            },
             Self::Thock => AcousticParams {
                 click: 0.22,
                 thock: 0.85,

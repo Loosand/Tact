@@ -544,14 +544,15 @@ impl TactApp {
         });
     }
 
-    fn render_sound_profiles(&mut self, ui: &mut Ui<'_>) {
+    fn render_sound_profiles(&mut self, ui: &mut Ui<'_>, is_popover: bool) {
         let theme = ui.theme();
         let mut pending_action: Option<(SoundSelection, RowAction)> = None;
+        let list_h = if is_popover { 140.0 } else { 190.0 };
 
         ui.column().w_fill().gap(6).children(|ui| {
             ui.text("Sound Profile").text_sm().muted();
 
-            ui.scroll().w_fill().h(124).children(|ui| {
+            ui.scroll().w_fill().h(list_h).children(|ui| {
                 ui.column().w_fill().gap(5).children(|ui| {
                     for profile in BuiltinProfile::ALL {
                         let sel = SoundSelection::Builtin(profile);
@@ -875,7 +876,7 @@ impl TactApp {
         self.render_keyboard_section(ui);
         self.render_volume_section(ui);
         ui.separator();
-        self.render_sound_profiles(ui);
+        self.render_sound_profiles(ui, show_popout);
         self.render_switch_tuner(ui);
         ui.separator();
         self.render_spatial_and_import(ui);
