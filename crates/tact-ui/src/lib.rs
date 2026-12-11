@@ -4,7 +4,7 @@
 pub mod keyboard;
 pub mod popover;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -17,7 +17,8 @@ use cpui::{
 };
 use cpui_desktop::SingleInstance;
 use tact_audio::{
-    AudioEngine, InstalledPack, import_sound_pack, remove_installed_pack, scan_installed_packs,
+    AudioEngine, DownloadPackCandidate, InstalledPack, import_sound_pack, remove_installed_pack,
+    scan_downloads_for_packs, scan_installed_packs,
 };
 use tact_core::{
     AppConfig, BuiltinProfile, ConfigStore, EventDispatcher, KeyAction, KeyListener, ListenerEvent,
@@ -26,9 +27,9 @@ use tact_core::{
 use tact_platform::{
     LoginItemStatus, PlatformKeyListener, PlatformTrayHost, WorkspaceResetGuard, activate_app,
     check_input_permission, configure_popover_window, is_secure_input_enabled, login_item_status,
-    open_accessibility_settings, open_input_monitoring_settings, request_accessibility_permission,
-    request_input_permission, reveal_current_app_in_finder, set_accessory_activation_policy,
-    set_login_item_enabled,
+    open_accessibility_settings, open_external_url, open_input_monitoring_settings,
+    request_accessibility_permission, request_input_permission, reveal_current_app_in_finder,
+    set_accessory_activation_policy, set_login_item_enabled,
 };
 
 use crate::keyboard::{KeyVisualState, render_mini_keyboard};
@@ -43,6 +44,41 @@ const PANEL_WINDOW_KEY: &str = "panel";
 const DIALOG_IMPORT_FOLDER: &str = "import_folder";
 const DIALOG_IMPORT_ZIP: &str = "import_zip";
 const CONFIG_DEBOUNCE: Duration = Duration::from_millis(220);
+const MECHVIBES_HUB_URL: &str = "https://mechvibes.com/sound-packs";
+
+struct CommunityPackPlaceholder {
+    name: &'static str,
+    author: &'static str,
+    match_token: &'static str,
+}
+
+const COMMUNITY_PICKS: &[CommunityPackPlaceholder] = &[
+    CommunityPackPlaceholder {
+        name: "WOB Rainy 75 PRO",
+        author: "Laika/Raika",
+        match_token: "rainy",
+    },
+    CommunityPackPlaceholder {
+        name: "MCHOSE K99",
+        author: "c☆rti",
+        match_token: "k99",
+    },
+    CommunityPackPlaceholder {
+        name: "Creamy Keyboard",
+        author: "c☆rti",
+        match_token: "creamy",
+    },
+    CommunityPackPlaceholder {
+        name: "Wallhack K-001",
+        author: "enxircy",
+        match_token: "wallhack",
+    },
+    CommunityPackPlaceholder {
+        name: "Aula F75 Max",
+        author: "SL4RZX",
+        match_token: "f75",
+    },
+];
 
 /// Launches the Tact menu bar application using `cpui::run_in_background`.
 ///
@@ -68,6 +104,8 @@ struct TactApp {
     dispatcher: Arc<Mutex<EventDispatcher>>,
     engine: Arc<AudioEngine>,
     installed_packs: Vec<InstalledPack>,
+    download_candidates: Vec<DownloadPackCandidate>,
+    show_community_hub: bool,
     permission: PermissionState,
     login_status: LoginItemStatus,
     volume_pct: f32,
@@ -123,12 +161,14 @@ impl TactApp {
         let permission = check_input_permission();
         let login_status = login_item_status();
 
-        Self {
+        let mut app = Self {
             store,
             config: validated_config,
             dispatcher,
             engine,
             installed_packs,
+            download_candidates: Vec::new(),
+            show_community_hub: false,
             permission,
             login_status,
             volume_pct,
@@ -155,7 +195,9 @@ impl TactApp {
             popover_opened: false,
             quit_requested: false,
             waker: None,
-        }
+        };
+        app.refresh_downloads();
+        app
     }
 
     fn init_runtime(&mut self, waker: Waker) {
@@ -319,11 +361,31 @@ impl TactApp {
         );
     }
 
+    fn refresh_downloads(&mut self) {
+        let Some(downloads_dir) =
+            std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads"))
+        else {
+            self.download_candidates.clear();
+            return;
+        };
+        self.download_candidates = scan_downloads_for_packs(&downloads_dir)
+            .into_iter()
+            .filter(|cand| {
+                let cand_name = cand.display_name.to_lowercase();
+                !self
+                    .installed_packs
+                    .iter()
+                    .any(|p| p.name.to_lowercase() == cand_name)
+            })
+            .collect();
+    }
+
     fn handle_import_path(&mut self, path: &Path) {
         let sounds_dir = self.store.sounds_dir();
         match import_sound_pack(path, &sounds_dir) {
             Ok(id) => {
                 self.installed_packs = scan_installed_packs(&sounds_dir);
+                self.refresh_downloads();
                 self.select_sound(SoundSelection::CustomPack(id.clone()));
                 self.status_notice = Some((format!("Imported \"{id}\""), false));
             }
@@ -338,6 +400,7 @@ impl TactApp {
         match remove_installed_pack(id, &sounds_dir) {
             Ok(()) => {
                 self.installed_packs = scan_installed_packs(&sounds_dir);
+                self.refresh_downloads();
                 if self.config.active_sound == SoundSelection::CustomPack(id.to_string()) {
                     self.select_sound(SoundSelection::Builtin(BuiltinProfile::Thock));
                 }
@@ -352,6 +415,7 @@ impl TactApp {
     fn refresh_system_state(&mut self) {
         self.login_status = login_item_status();
         self.installed_packs = scan_installed_packs(&self.store.sounds_dir());
+        self.refresh_downloads();
         if let Some(listener) = &mut self.listener {
             listener.recheck_permission();
             self.permission = listener.permission_state();
@@ -782,6 +846,144 @@ impl TactApp {
                 }
             });
 
+            ui.row().w_fill().gap(8).children(|ui| {
+                if ui
+                    .button("Sound Hub")
+                    .outline()
+                    .small()
+                    .w(Sizing::FILL)
+                    .icon(IconName::ExternalLink)
+                    .clicked()
+                {
+                    self.show_community_hub = !self.show_community_hub;
+                }
+                if ui
+                    .button("Scan Downloads")
+                    .outline()
+                    .small()
+                    .w(Sizing::FILL)
+                    .icon(IconName::Refresh)
+                    .clicked()
+                {
+                    self.refresh_downloads();
+                    if self.download_candidates.is_empty() {
+                        self.status_notice =
+                            Some(("No Mechvibes packs found in ~/Downloads".to_string(), false));
+                    } else {
+                        let count = self.download_candidates.len();
+                        self.status_notice = Some((
+                            format!("Found {count} pack(s) ready in ~/Downloads"),
+                            false,
+                        ));
+                    }
+                }
+            });
+
+            if self.show_community_hub {
+                ui.column()
+                    .w_fill()
+                    .p(8)
+                    .gap(5)
+                    .bg_muted()
+                    .rounded_md()
+                    .bordered()
+                    .children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                ui.text("Mechvibes Community Packs").text_sm();
+                                if ui
+                                    .button("Browse All")
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::ExternalLink)
+                                    .clicked()
+                                {
+                                    open_external_url(MECHVIBES_HUB_URL);
+                                }
+                            });
+                        ui.text("Opens official Mechvibes Hub in browser. Download a .zip, then click Scan Downloads or drop it here.")
+                            .text_sm()
+                            .muted();
+
+                        for item in COMMUNITY_PICKS {
+                            let installed = self.installed_packs.iter().any(|p| {
+                                p.id.contains(item.match_token)
+                                    || p.name.to_lowercase().contains(item.match_token)
+                            });
+                            ui.row()
+                                .w_fill()
+                                .py(2)
+                                .items_center()
+                                .justify_between()
+                                .children(|ui| {
+                                    ui.column().w(Sizing::FILL).gap(1).children(|ui| {
+                                        ui.text(item.name).text_sm();
+                                        ui.text(format_args!("by {}", item.author))
+                                            .text_sm()
+                                            .muted();
+                                    });
+                                    if installed {
+                                        ui.badge("Installed").success();
+                                    } else if ui
+                                        .button("Get")
+                                        .outline()
+                                        .small()
+                                        .icon(IconName::ExternalLink)
+                                        .clicked()
+                                    {
+                                        open_external_url(MECHVIBES_HUB_URL);
+                                    }
+                                });
+                        }
+                    });
+            }
+
+            let mut pending_import: Option<PathBuf> = None;
+            if !self.download_candidates.is_empty() {
+                ui.column()
+                    .w_fill()
+                    .p(8)
+                    .gap(4)
+                    .bg_muted()
+                    .rounded_md()
+                    .bordered()
+                    .children(|ui| {
+                        ui.text("Ready in ~/Downloads").text_sm();
+                        for cand in self.download_candidates.iter().take(3) {
+                            ui.row()
+                                .w_fill()
+                                .items_center()
+                                .justify_between()
+                                .gap(6)
+                                .children(|ui| {
+                                    ui.column().w(Sizing::FILL).gap(1).children(|ui| {
+                                        ui.text(&cand.display_name).text_sm();
+                                        let sub = cand.author.as_deref().map_or_else(
+                                            || {
+                                                if cand.is_zip {
+                                                    ".zip archive".to_string()
+                                                } else {
+                                                    "Pack folder".to_string()
+                                                }
+                                            },
+                                            |a| format!("by {a}"),
+                                        );
+                                        ui.text(sub).text_sm().muted();
+                                    });
+                                    if ui.button("Import").primary().small().clicked() {
+                                        pending_import = Some(cand.path.clone());
+                                    }
+                                });
+                        }
+                    });
+            }
+            if let Some(path) = pending_import {
+                self.handle_import_path(&path);
+            }
+
             if let Some((msg, is_err)) = &self.status_notice {
                 let danger = ui.theme().danger;
                 if *is_err {
@@ -1049,7 +1251,7 @@ impl App for TactApp {
                 .size(Sizing::FILL, Sizing::FILL)
                 .p(8)
                 .children(|ui| {
-                    ui.column()
+                    ui.scroll()
                         .w_fill()
                         .h_fill()
                         .bg_surface()
@@ -1057,9 +1259,10 @@ impl App for TactApp {
                         .bordered()
                         .shadow_lg()
                         .p(12)
-                        .gap(8)
                         .children(|ui| {
-                            self.render_controls(ui, true, &mut quit_requested);
+                            ui.column().w_fill().gap(8).children(|ui| {
+                                self.render_controls(ui, true, &mut quit_requested);
+                            });
                         });
                 });
         } else {

@@ -82,6 +82,9 @@ pub fn open_accessibility_settings() {}
 /// Opens system input monitoring settings (no-op on stub targets).
 pub fn open_input_monitoring_settings() {}
 
+/// Opens an external HTTP/HTTPS URL (no-op on stub targets).
+pub fn open_external_url(_url: &str) {}
+
 /// Returns whether OS secure password input mode is active.
 #[must_use]
 pub fn is_secure_input_enabled() -> bool {

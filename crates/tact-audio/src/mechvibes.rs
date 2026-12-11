@@ -13,6 +13,9 @@ use crate::zip::Archive;
 
 const MAX_ZIP_FILE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ZIP_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+const MAX_DOWNLOAD_SCAN_ENTRIES: usize = 20;
+const MAX_DOWNLOAD_CANDIDATES: usize = 6;
 
 /// Metadata for a locally installed Mechvibes sound pack under `<config_dir>/sounds/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +30,19 @@ pub struct InstalledPack {
     pub dir: PathBuf,
     /// Total file size in bytes.
     pub size_bytes: u64,
+}
+
+/// A Mechvibes sound pack archive or folder discovered in a downloads directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadPackCandidate {
+    /// Full path to the `.zip` archive or unpacked pack folder.
+    pub path: PathBuf,
+    /// Human-readable pack name read from `config.json` (fallback: filename stem).
+    pub display_name: String,
+    /// Optional pack author from `config.json`.
+    pub author: Option<String>,
+    /// Whether `path` is a `.zip` file (`false` for an unpacked folder).
+    pub is_zip: bool,
 }
 
 #[derive(Debug)]
@@ -288,6 +304,136 @@ pub fn scan_installed_packs(sounds_root: &Path) -> Vec<InstalledPack> {
     }
     packs.sort_by_key(|a| a.name.to_lowercase());
     packs
+}
+
+/// Scans recent top-level entries in `downloads_dir` for valid Mechvibes `.zip` packs or folders.
+#[must_use]
+pub fn scan_downloads_for_packs(downloads_dir: &Path) -> Vec<DownloadPackCandidate> {
+    let Ok(entries) = fs::read_dir(downloads_dir) else {
+        return Vec::new();
+    };
+    let mut recent: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let is_candidate = if meta.is_dir() {
+            true
+        } else {
+            meta.is_file()
+                && meta.len() <= MAX_ZIP_TOTAL_BYTES as u64
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+        };
+        if is_candidate {
+            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            recent.push((modified, path));
+        }
+    }
+
+    recent.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    let mut found = Vec::new();
+    for (_, path) in recent.into_iter().take(MAX_DOWNLOAD_SCAN_ENTRIES) {
+        if let Some(candidate) = inspect_download_candidate(&path) {
+            found.push(candidate);
+            if found.len() >= MAX_DOWNLOAD_CANDIDATES {
+                break;
+            }
+        }
+    }
+    found
+}
+
+fn inspect_download_candidate(path: &Path) -> Option<DownloadPackCandidate> {
+    if path.is_dir() {
+        let cfg = path.join("config.json");
+        let meta = fs::metadata(&cfg).ok()?;
+        if !meta.is_file() || meta.len() > MAX_MANIFEST_BYTES as u64 {
+            return None;
+        }
+        let raw = fs::read(&cfg).ok()?;
+        let (name, author) = parse_mechvibes_manifest_summary(&raw)?;
+        let fallback = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Mechvibes Pack")
+            .to_string();
+        return Some(DownloadPackCandidate {
+            path: path.to_path_buf(),
+            display_name: name.unwrap_or(fallback),
+            author,
+            is_zip: false,
+        });
+    }
+
+    let bytes = fs::read(path).ok()?;
+    let archive = Archive::open(&bytes).ok()?;
+    for i in 0..archive.entry_count() {
+        let Some(raw_name) = archive.entry_name(i) else {
+            continue;
+        };
+        if raw_name.ends_with('/') {
+            continue;
+        }
+        let Ok(rel) = clean_zip_rel_path(raw_name) else {
+            continue;
+        };
+        if is_ignored_zip_path(&rel) {
+            continue;
+        }
+        let is_manifest = match rel.as_slice() {
+            [file] => file.eq_ignore_ascii_case("config.json"),
+            [_, file] => file.eq_ignore_ascii_case("config.json"),
+            _ => false,
+        };
+        if !is_manifest {
+            continue;
+        }
+        let data = archive.read_at_limit(i, MAX_MANIFEST_BYTES)?.ok()?;
+        let (name, author) = parse_mechvibes_manifest_summary(&data)?;
+        let fallback = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Mechvibes Pack")
+            .to_string();
+        return Some(DownloadPackCandidate {
+            path: path.to_path_buf(),
+            display_name: name.unwrap_or(fallback),
+            author,
+            is_zip: true,
+        });
+    }
+    None
+}
+
+fn parse_mechvibes_manifest_summary(raw: &[u8]) -> Option<(Option<String>, Option<String>)> {
+    let val: Value = serde_json::from_slice(raw).ok()?;
+    let obj = val.as_object()?;
+    if !obj.contains_key("definitions") && !obj.contains_key("defines") {
+        return None;
+    }
+    let name = obj
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let author = obj
+        .get("author")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Some((name, author))
 }
 
 /// Imports a local Mechvibes directory or `.zip` archive into `sounds_root`, returning the new ID.
@@ -974,6 +1120,59 @@ mod tests {
         // Removal works cleanly.
         remove_installed_pack(&id, &sounds_root).expect("remove succeeds");
         assert!(scan_installed_packs(&sounds_root).is_empty());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn downloads_scanner_detects_valid_zip_and_folder_and_skips_unrelated_zip() {
+        let base = std::env::temp_dir().join(format!("tact-dl-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        let wav = minimal_pcm_wav(44_100, 1024);
+        let manifest = br#"{"name":"K99 Pack","author":"Tester","config_version":"2","definition_method":"single","audio_file":"sound.wav","definitions":{"KeyA":{"timing":[[0,50]]}}}"#;
+
+        let valid_zip = base.join("k99.zip");
+        fs::write(
+            &valid_zip,
+            build_test_zip(
+                &[("k99/config.json", manifest), ("k99/sound.wav", &wav)],
+                true,
+            ),
+        )
+        .unwrap();
+
+        let valid_dir = base.join("creamy-folder");
+        fs::create_dir_all(&valid_dir).unwrap();
+        fs::write(
+            valid_dir.join("config.json"),
+            br#"{"name":"Creamy Pack","key_define_type":"single","sound":"sound.wav","defines":{"30":[0,50]}}"#,
+        )
+        .unwrap();
+
+        let unrelated_zip = base.join("unrelated.zip");
+        fs::write(
+            &unrelated_zip,
+            build_test_zip(&[("readme.txt", b"hello")], false),
+        )
+        .unwrap();
+
+        let results = scan_downloads_for_packs(&base);
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().any(|c| c.display_name == "K99 Pack"
+            && c.is_zip
+            && c.author.as_deref() == Some("Tester")));
+        assert!(
+            results
+                .iter()
+                .any(|c| c.display_name == "Creamy Pack" && !c.is_zip)
+        );
+        assert!(
+            !results
+                .iter()
+                .any(|c| c.path.file_name().and_then(|n| n.to_str()) == Some("unrelated.zip"))
+        );
 
         let _ = fs::remove_dir_all(&base);
     }

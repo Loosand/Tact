@@ -158,6 +158,13 @@ pub fn open_input_monitoring_settings() {
     );
 }
 
+/// Opens an external HTTP/HTTPS URL in the user's default browser.
+pub fn open_external_url(url: &str) {
+    if url.starts_with("https://") || url.starts_with("http://") {
+        open_settings_url(url);
+    }
+}
+
 fn open_settings_url(url_str: &str) {
     let Some(ns_str) = ns_string(url_str) else {
         return;

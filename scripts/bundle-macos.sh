@@ -23,6 +23,24 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$ROOT_DIR/target/release/tact" "$MACOS_DIR/tact"
 chmod +x "$MACOS_DIR/tact"
 
+BASE_ICON_PNG="$ROOT_DIR/target/release/tact-icon-512.png"
+ICONSET_DIR="$ROOT_DIR/target/release/Tact.iconset"
+rm -rf "$ICONSET_DIR" "$BASE_ICON_PNG"
+mkdir -p "$ICONSET_DIR"
+python3 "$ROOT_DIR/scripts/generate-icon.py" "$BASE_ICON_PNG"
+sips -z 16 16     "$BASE_ICON_PNG" --out "$ICONSET_DIR/icon_16x16.png"      >/dev/null
+sips -z 32 32     "$BASE_ICON_PNG" --out "$ICONSET_DIR/icon_16x16@2x.png"   >/dev/null
+sips -z 32 32     "$BASE_ICON_PNG" --out "$ICONSET_DIR/icon_32x32.png"      >/dev/null
+sips -z 64 64     "$BASE_ICON_PNG" --out "$ICONSET_DIR/icon_32x32@2x.png"   >/dev/null
+sips -z 128 128   "$BASE_ICON_PNG" --out "$ICONSET_DIR/icon_128x128.png"    >/dev/null
+sips -z 256 256   "$BASE_ICON_PNG" --out "$ICONSET_DIR/icon_128x128@2x.png" >/dev/null
+sips -z 256 256   "$BASE_ICON_PNG" --out "$ICONSET_DIR/icon_256x256.png"    >/dev/null
+sips -z 512 512   "$BASE_ICON_PNG" --out "$ICONSET_DIR/icon_256x256@2x.png" >/dev/null
+sips -z 512 512   "$BASE_ICON_PNG" --out "$ICONSET_DIR/icon_512x512.png"    >/dev/null
+sips -z 1024 1024 "$BASE_ICON_PNG" --out "$ICONSET_DIR/icon_512x512@2x.png" >/dev/null
+iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/AppIcon.icns"
+rm -rf "$ICONSET_DIR" "$BASE_ICON_PNG"
+
 cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -34,6 +52,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Tact</string>
     <key>CFBundleExecutable</key>
     <string>tact</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>io.tact.app</string>
     <key>CFBundleInfoDictionaryVersion</key>

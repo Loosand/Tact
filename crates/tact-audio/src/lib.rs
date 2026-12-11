@@ -9,6 +9,6 @@ mod zip;
 pub use dsp::{DspSoundBank, SAMPLE_RATE};
 pub use engine::{AudioEngine, AudioStatus};
 pub use mechvibes::{
-    InstalledPack, MechvibesPack, import_sound_pack, remove_installed_pack, scan_installed_packs,
-    validate_pack_dir,
+    DownloadPackCandidate, InstalledPack, MechvibesPack, import_sound_pack, remove_installed_pack,
+    scan_downloads_for_packs, scan_installed_packs, validate_pack_dir,
 };
